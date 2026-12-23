@@ -1,13 +1,15 @@
 use bevy::prelude::*;
 
 use super::{
-    animation::{execute_animations_indefinite, AnimationConfig},
+    animation::{
+        execute_animations_indefinite, AnimationConfig, PLAYER_MOVEMENT_SPEED,
+        SPRITE_FRAMES_PER_ROW,
+    },
     camera::{CameraSetupEvent, OverheadMapCamera, ViewportWorldSize},
     player_character::{PlayerCharacter, PLAYER_CHARACTER_RUN_FPS, PLAYER_CHARACTER_WALK_FPS},
 };
-use crate::{components::sprites::Direction, resources::world::WorldCoordinates};
 
-const PLAYER_MOVEMENT_SPEED: f32 = 1.0;
+use crate::{components::sprites::Direction, resources::world::WorldCoordinates};
 
 // A query for assets that apparel pieces for a character. These have a direction and a
 // texture atlas from which the sprites are retrieved. They are children of the character asset.
@@ -139,7 +141,7 @@ fn keyboard_input_system(
     //     player_char.1.translation.x, player_char.1.translation.y
     // );
 
-    if [
+    let is_moving = [
         KeyCode::ArrowRight,
         KeyCode::ArrowLeft,
         KeyCode::ArrowUp,
@@ -150,15 +152,23 @@ fn keyboard_input_system(
         KeyCode::KeyD,
     ]
     .iter()
-    .any(|key| keyboard_input.just_released(*key))
-    {
-        // Stop the player character's walking animation and reset it to the appropriate frame.
-        player_char.3.should_run_animation = false;
-    }
+    .any(|key| keyboard_input.pressed(*key));
+
+    player_char.3.should_run_animation = is_moving;
 
     // Also update the animation for the direction the player is facing
-    player_char.3.first_sprite_index = (player_char.0.clone() as usize) * 9;
-    player_char.3.last_sprite_index = player_char.3.first_sprite_index + 8;
+    let row = player_char.0.to_row();
+    let first_index = row * SPRITE_FRAMES_PER_ROW;
+    let last_index = first_index + (SPRITE_FRAMES_PER_ROW - 1);
+
+    player_char.3.first_sprite_index = first_index;
+    player_char.3.last_sprite_index = last_index;
+
+    if let Some(atlas) = &mut player_char.2.texture_atlas {
+        if atlas.index < first_index || atlas.index > last_index {
+            atlas.index = first_index;
+        }
+    }
 
     // Update the camera
     // Only move the camera until the left edge aligns with the left edge of the world, the
