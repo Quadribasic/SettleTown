@@ -1,9 +1,16 @@
-use std::{env, path::PathBuf};
+use std::{collections::HashSet, env, fmt::Display, path::PathBuf};
 
-use bevy::{log::info, prelude::Resource};
+use bevy::{
+    ecs::event::Event,
+    input::keyboard::{Key, KeyCode},
+    log::info,
+    prelude::Resource,
+};
 use cargo_metadata::MetadataCommand;
 use directories::ProjectDirs;
 use serde::Deserialize;
+
+use crate::event_handling::events::{FileOpenRequestedEvent, ShortcutableEvent, Triggerable};
 
 /// A configuration resource that should available whenever the game is running.
 /// Serialized and deserialized from a config file using serde in toml format.
@@ -118,6 +125,70 @@ impl SettleTownConfig {
         Self {
             _config_dir: config_dir,
             base_config: config,
+        }
+    }
+}
+
+#[derive(Debug)]
+// #[serde(rename = "key_mapping")]
+pub struct KeyMapping {
+    pub first_modifiers: Option<Vec<KeyCode>>,
+    pub second_modifiers: Option<Vec<KeyCode>>,
+    pub key: KeyCode,
+    pub event_trigger: Box<dyn Triggerable>,
+}
+
+// impl Display for KeyMapping {
+//     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+//         let mut first_modifier_keys: HashSet<Key> = HashSet::new();
+//         let mut second_modifier_keys: HashSet<Key> = HashSet::new();
+//         if let Some(first_modifiers) = &self.first_modifiers {
+//             for modifier in first_modifiers {
+//                 first_modifier_keys.insert(Key::Code(*modifier));
+//             }
+//         }
+
+//         if let Some(second_modifiers) = &self.second_modifiers {
+//             for modifier in second_modifiers {
+//                 second_modifier_keys.insert(Key::Code(*modifier));
+//             }
+//         }
+
+//         write!(
+//             f,
+//             "KeyMapping {{ first_modifiers: {:?}, second_modifiers: {:?}, key: {:?} }}",
+//             self.first_modifiers, self.second_modifiers, self.key
+//         )
+//     }
+// }
+
+#[derive(Debug, Resource)]
+pub struct SettleTownKeyboardMapping {
+    pub key_mappings: Vec<KeyMapping>,
+}
+
+impl SettleTownKeyboardMapping {
+    pub fn new() -> Self {
+        Self {
+            key_mappings: Vec::new(),
+        }
+    }
+
+    pub fn add_mapping(&mut self, key_mapping: KeyMapping) {
+        self.key_mappings.push(key_mapping);
+    }
+
+    pub fn get_shortcut_for_event(&self, event: &ShortcutableEvent) -> Option<String> {
+        match event {
+            ShortcutableEvent::FileOpenRequested(_) => {
+                for key_mapping in &self.key_mappings {
+                    if key_mapping.event_trigger.is_event(event) {
+                        info!("Found event for shortcut: {:?}", key_mapping);
+                        return Some("CMD + O".to_string());
+                    }
+                }
+                None
+            }
         }
     }
 }

@@ -7,6 +7,18 @@ use bevy::{
 use bevy_egui::{egui, EguiContextPass, EguiContexts, EguiPlugin};
 use clap::Parser;
 
+use resources::config::{KeyMapping, SettleTownKeyboardMapping};
+use systems::keyboard_input::handle_key;
+
+use crate::event_handling::events::FileOpenRequestedEvent;
+
+// mod components;
+// mod plugins;
+mod resources;
+// mod states;
+mod event_handling;
+mod systems;
+
 #[derive(Parser, Debug)]
 #[command(
     author = "Quadribasic Companies, LLC",
@@ -71,9 +83,22 @@ fn main() {
         },
     ));
 
+    // Add keyboard shortcuts as resources.
+    let mut keyboard_mapping = SettleTownKeyboardMapping::new();
+    keyboard_mapping.add_mapping(KeyMapping {
+        key: KeyCode::KeyO,
+        first_modifiers: Some(vec![KeyCode::SuperLeft, KeyCode::SuperRight]),
+        second_modifiers: None,
+        event_trigger: Box::new(FileOpenRequestedEvent),
+    });
+
+    app.insert_resource(keyboard_mapping);
+
     app.add_systems(EguiContextPass, initialize_ui);
 
     app.add_systems(Startup, setup_system);
+
+    app.add_event::<FileOpenRequestedEvent>();
 
     app.add_systems(
         Update,
@@ -84,7 +109,9 @@ fn main() {
             // toggle_vsync,
             // toggle_window_controls,
             // cycle_cursor_icon,
-            // switch_level,
+            // register_keyboard_shortcuts,
+            listen_for_file_open_requested,
+            handle_key,
             make_visible,
         ),
     );
@@ -165,6 +192,7 @@ fn setup_system(
     // mut materials: ResMut<Assets<ColorMaterial>>,
     asset_server: Res<AssetServer>,
     editable_entity: Option<Res<EditableEntity>>,
+    keyboard_mapping: Res<SettleTownKeyboardMapping>,
 ) {
     if editable_entity.is_none() {
         let bold_font = asset_server.load("fonts/Montserrat-Bold.ttf");
@@ -185,6 +213,13 @@ fn setup_system(
         // Spawn a 2D camera that will render the scene.
         commands.spawn((Camera2d, EntityCamera));
 
+        let shortcut_for_load_file = keyboard_mapping
+            .get_shortcut_for_event(
+                (&event_handling::events::ShortcutableEvent::FileOpenRequested(
+                    FileOpenRequestedEvent,
+                )),
+            )
+            .unwrap_or_else(|| "CMD+O".to_string());
         // Spawn some text indicating that no entities are loaded.
         commands
             .spawn(Node {
@@ -268,4 +303,16 @@ fn spawn_nested_text_bundle(
                 TextLayout::new_with_justify(text_justification),
             ));
         });
+}
+
+fn listen_for_file_open_requested(
+    mut commands: Commands,
+    mut file_open_requested_events: EventReader<FileOpenRequestedEvent>,
+) {
+    for event in file_open_requested_events.read() {
+        // Here you would handle the file open request, e.g., load the entity from the file.
+        // For now, we just log it.
+        // commands.insert_resource(EditableEntity);
+        info!("File open requested: {:?}", event);
+    }
 }

@@ -1,5 +1,10 @@
 use std::time::Duration;
 
+use crate::{
+    event_handling::events::{listen_for_file_open_requested, FileOpenRequestedEvent},
+    resources::config::{KeyMapping, SettleTownKeyboardMapping},
+    systems::keyboard_input::handle_key,
+};
 use bevy::{
     prelude::*,
     tasks::{block_on, futures_lite::future, AsyncComputeTaskPool, Task},
@@ -36,6 +41,7 @@ struct Args {
 }
 
 mod components;
+mod event_handling;
 mod plugins;
 mod resources;
 mod states;
@@ -116,6 +122,19 @@ fn main() {
             window_width: DEFAULT_WINDOW_WIDTH as i32,
             window_height: DEFAULT_WINDOW_HEIGHT as i32,
         });
+
+        let mut keyboard_mapping = SettleTownKeyboardMapping::new();
+        keyboard_mapping.add_mapping(KeyMapping {
+            key: KeyCode::KeyO,
+            first_modifiers: Some(vec![KeyCode::SuperLeft, KeyCode::SuperRight]),
+            second_modifiers: None,
+            event_trigger: Box::new(FileOpenRequestedEvent),
+        });
+
+        app.insert_resource(keyboard_mapping);
+        app.add_event::<FileOpenRequestedEvent>();
+        app.add_systems(Update, (handle_key, listen_for_file_open_requested));
+
         app.run();
     }
 }
