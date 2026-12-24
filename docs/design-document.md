@@ -742,6 +742,52 @@ To simulate a living economy, the value of goods and even the purchasing power o
     - What will our projected revenues be?
 ---
 ## Development
+### Entity System & Metadata Specification
+
+All world objects in **SettleTown**—from trees and buildings to settlers and wagons—are data-driven entities defined in JSON files and loaded at runtime by the Bevy engine. Separating entity definitions from Rust code allows designers and the **SettleTown Entity Editor** to author, tune, and validate game assets without recompiling.
+
+#### Coordinate & Measurement Conventions
+* **Units:** World pixels (matching Bevy's 2D world space, where +X is right and +Y is up).
+* **Origin:** Entity coordinates are centered on the sprite's render rectangle by default (consistent with `Transform` and AABB gizmo rendering).
+* **Depth & Collision Separation:** Entities distinguish between their **Render Size** (the full visible sprite) and their **Collision Hull** (a smaller bounding box at the object's base/trunk/feet). Paired with **Y-sorting**, this allows characters to walk behind tree canopies and rooftops while being blocked at ground level.
+
+#### Entity Types
+
+| Entity Type | Key (`entity_type`) | Animation | Typical Examples | Key Metadata |
+| :--- | :--- | :--- | :--- | :--- |
+| **Static** | `static` | None (single image) | Trees, boulders, fences, buildings, static props | Sprite path, render size, optional collision hull, Y-sort offset |
+| **Animated** | `animated` | Loop or state-based spritesheet | Campfires, flickering lanterns, wells, swaying crops, doors | Texture atlas grid, FPS, named animation clips, optional collision hull |
+| **Character / Directional** | `character` | 4-direction spritesheet (West, East, South, North) | Player archetypes, NPC settlers, oxen, wildlife | Directional row layout, walk/run FPS, feet collision hull, apparel attachment offsets |
+
+#### Shared & Type-Specific Metadata
+* **Identity & Versioning:** `schema_version` (integer for forward-compatible migrations), unique `id`, human-readable `display_name`, `entity_type`, and optional `tags` (e.g., `harvestable_wood`, `flammable`, `structure`).
+* **Visuals (`sprite`):** Asset path, `render_size` (`[width, height]` mapped to Bevy's `Sprite::custom_size`), and `y_sort_offset` (vertical offset from the sprite center to its ground contact line).
+* **Collision (`collider`, optional):** Omitted for non-blocking decorative props (e.g., wildflowers, pebbles). When present, defines an axis-aligned bounding box (`aabb`) with `offset` (`[x, y]` relative to entity center), `size` (`[width, height]`), and `solid` (`true` blocks movement; `false` acts as a trigger zone).
+* **Animation (non-static types only):** Atlas tile dimensions, column/row counts, frame rate (`fps`), and clip/direction ranges.
+
+#### Example JSON Specification (Static Entity)
+
+```json
+{
+  "schema_version": 1,
+  "id": "pine_tree_large",
+  "display_name": "Large Pine Tree",
+  "entity_type": "static",
+  "sprite": {
+    "path": "custom/sprites/environment/pine_tree_large.png",
+    "render_size": [64.0, 128.0],
+    "y_sort_offset": -56.0
+  },
+  "collider": {
+    "shape": "aabb",
+    "offset": [0.0, -48.0],
+    "size": [24.0, 16.0],
+    "solid": true
+  },
+  "tags": ["flora", "harvestable_wood"]
+}
+```
+
 ### Technical Details
     - Engine (Unity, Unreal, custom?)
     - Networking if multiplayer (if you ever want settlers to also be real players someday?).
