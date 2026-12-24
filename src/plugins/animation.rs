@@ -18,6 +18,9 @@ use crate::{
     states::game_states::GameState,
 };
 
+pub const SPRITE_FRAMES_PER_ROW: usize = 8;
+pub const PLAYER_MOVEMENT_SPEED: f32 = 0.9;
+
 // XXX_jwir3: We should probably externalize this, as it's not going to be limited to _only_ the
 //            player character, but rather all sprites.
 #[derive(Component, Debug)]
@@ -141,28 +144,25 @@ pub fn execute_animations_indefinite(
 }
 
 fn trigger_animation<S: Component>(
-    mut animation: Single<(&mut AnimationConfig, &mut Direction, &mut Sprite), With<S>>,
+    animation: Single<(&mut AnimationConfig, &Direction, &mut Sprite), With<S>>,
     current_state: Res<State<GameState>>,
 ) {
     if *current_state.get() != GameState::InGameWorld {
         return;
     }
 
-    info!("Triggering animation with direction: {:?}", animation.1);
+    let (mut config, direction, mut sprite) = animation.into_inner();
 
-    // Calculate the base index for the current direction's animation frames
-    let direction_index = (*animation.1).clone() as usize;
-    animation.0.first_sprite_index = direction_index * 9;
-    animation.0.last_sprite_index = animation.0.first_sprite_index + 8;
+    info!("Triggering animation with direction: {:?}", direction);
 
-    // Set the current frame to the first frame of the animation
-    if let Some(texture_atlas) = animation.2.texture_atlas.clone() {
-        animation.2.texture_atlas = Some(TextureAtlas {
-            index: animation.0.first_sprite_index,
-            layout: texture_atlas.layout,
-        });
+    let row = direction.to_row();
+    config.first_sprite_index = row * SPRITE_FRAMES_PER_ROW;
+    config.last_sprite_index = config.first_sprite_index + (SPRITE_FRAMES_PER_ROW - 1);
+
+    if let Some(atlas) = &mut sprite.texture_atlas {
+        atlas.index = config.first_sprite_index;
     }
 
-    animation.0.frame_timer = AnimationConfig::timer_from_fps(animation.0.fps);
-    animation.0.should_run_animation = true;
+    config.frame_timer = AnimationConfig::timer_from_fps(config.fps);
+    config.should_run_animation = true;
 }

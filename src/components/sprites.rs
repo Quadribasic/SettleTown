@@ -19,6 +19,18 @@ impl From<Direction> for usize {
         val as usize
     }
 }
+
+impl Direction {
+    pub fn to_row(&self) -> usize {
+        match self {
+            Direction::West => 0,  // Row 0: Facing left
+            Direction::East => 1,  // Row 1: Facing right
+            Direction::South => 2, // Row 2: Facing forward (camera)
+            Direction::North => 3, // Row 3: Facing backward (away)
+        }
+    }
+}
+
 /// Specifies the direction an entity is facing (given that the entity _can_ face more than one
 /// direction). This is designed for the player character and NPCs, but can be used for any sprites
 /// that have multiple directions it can face.
