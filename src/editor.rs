@@ -16,6 +16,7 @@ use crate::event_handling::events::FileOpenRequestedEvent;
 // mod plugins;
 mod resources;
 // mod states;
+mod entities;
 mod event_handling;
 mod systems;
 

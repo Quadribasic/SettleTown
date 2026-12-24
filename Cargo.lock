@@ -18,6 +18,7 @@ dependencies = [
  "mapgen",
  "rand",
  "serde",
+ "serde_json",
  "toml",
 ]
 

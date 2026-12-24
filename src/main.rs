@@ -41,6 +41,7 @@ struct Args {
 }
 
 mod components;
+mod entities;
 mod event_handling;
 mod plugins;
 mod resources;
