@@ -1,15 +1,16 @@
 /// A generic keyboard input system that emits events when keys are pressed.
-use bevy::{input::keyboard, prelude::*};
+use bevy::prelude::*;
 
 use crate::resources::config::SettleTownKeyboardMapping;
 
+#[allow(dead_code)]
 pub fn emit_event_on_keyboard_press(
     first_modifier: Option<KeyCode>,
     second_modifier: Option<KeyCode>,
     key: KeyCode,
 ) {
     if let Some(first_mod) = first_modifier {
-        if let Some(second_mod) = second_modifier {
+        if let Some(_second_mod) = second_modifier {
         } else {
             info!("Keyboard shortcut registered: {:?} + {:?}", first_mod, key);
         }

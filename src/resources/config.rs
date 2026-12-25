@@ -1,20 +1,16 @@
-use std::{collections::HashSet, env, fmt::Display, path::PathBuf};
+use std::{env, path::PathBuf};
 
-use bevy::{
-    ecs::event::Event,
-    input::keyboard::{Key, KeyCode},
-    log::info,
-    prelude::Resource,
-};
+use bevy::{input::keyboard::KeyCode, log::info, prelude::Resource};
 use cargo_metadata::MetadataCommand;
 use directories::ProjectDirs;
 use serde::Deserialize;
 
-use crate::event_handling::events::{FileOpenRequestedEvent, ShortcutableEvent, Triggerable};
+use crate::event_handling::events::{ShortcutableEvent, Triggerable};
 
 /// A configuration resource that should available whenever the game is running.
 /// Serialized and deserialized from a config file using serde in toml format.
 #[derive(Debug, Resource)]
+#[allow(dead_code)]
 pub struct SettleTownConfig {
     _config_dir: PathBuf,
     pub base_config: BaseConfig,
@@ -23,16 +19,19 @@ pub struct SettleTownConfig {
 #[derive(Debug, Deserialize)]
 #[serde(rename = "config")]
 pub struct BaseConfig {
+    #[allow(dead_code)]
     pub world: WorldConfig,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename = "world")]
 pub struct WorldConfig {
+    #[allow(dead_code)]
     pub enable_aabbs: bool,
 }
 
 impl SettleTownConfig {
+    #[allow(dead_code)]
     pub fn clobber_from_default() -> Self {
         let config_dir = SettleTownConfig::get_config_directory();
 
@@ -53,6 +52,7 @@ impl SettleTownConfig {
         SettleTownConfig::parse_config_file(config_dir, &config_file)
     }
 
+    #[allow(dead_code)]
     pub fn create_from_default() -> Self {
         let config_dir = SettleTownConfig::get_config_directory();
 
@@ -138,30 +138,6 @@ pub struct KeyMapping {
     pub event_trigger: Box<dyn Triggerable>,
 }
 
-// impl Display for KeyMapping {
-//     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-//         let mut first_modifier_keys: HashSet<Key> = HashSet::new();
-//         let mut second_modifier_keys: HashSet<Key> = HashSet::new();
-//         if let Some(first_modifiers) = &self.first_modifiers {
-//             for modifier in first_modifiers {
-//                 first_modifier_keys.insert(Key::Code(*modifier));
-//             }
-//         }
-
-//         if let Some(second_modifiers) = &self.second_modifiers {
-//             for modifier in second_modifiers {
-//                 second_modifier_keys.insert(Key::Code(*modifier));
-//             }
-//         }
-
-//         write!(
-//             f,
-//             "KeyMapping {{ first_modifiers: {:?}, second_modifiers: {:?}, key: {:?} }}",
-//             self.first_modifiers, self.second_modifiers, self.key
-//         )
-//     }
-// }
-
 #[derive(Debug, Resource)]
 pub struct SettleTownKeyboardMapping {
     pub key_mappings: Vec<KeyMapping>,
@@ -178,6 +154,7 @@ impl SettleTownKeyboardMapping {
         self.key_mappings.push(key_mapping);
     }
 
+    #[allow(dead_code)]
     pub fn get_shortcut_for_event(&self, event: &ShortcutableEvent) -> Option<String> {
         match event {
             ShortcutableEvent::FileOpenRequested(_) => {

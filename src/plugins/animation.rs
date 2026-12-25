@@ -8,7 +8,7 @@ use bevy::{
     },
     input::common_conditions::input_just_pressed,
     log::info,
-    prelude::{Component, KeyCode, Query, Res, Sprite, State, TextureAtlas, With},
+    prelude::{Component, KeyCode, Query, Res, Sprite, State, With},
     time::{Time, Timer, TimerMode},
 };
 use bevy_state::state::States;

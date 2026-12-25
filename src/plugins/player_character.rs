@@ -21,6 +21,8 @@ use crate::{
 
 pub const PLAYER_CHARACTER_WALK_FPS: u8 = 10;
 pub const PLAYER_CHARACTER_RUN_FPS: u8 = 100;
+
+#[allow(dead_code)]
 const FRAMES_PER_ROW: usize = 8;
 
 pub struct SettleTownPlayerCharacterPlugin<S: States> {
@@ -55,11 +57,8 @@ fn spawn_player_character_entity(
 ) {
     info!("Spawning player character entity");
 
-    let walkcycle_image: Handle<Image> = asset_server
-        .load("custom/sprites/people/badlands_bart_spritesheet_walkcycle_generated.png");
-
     // 8 columns x 4 rows, 352x352 per tile (2816x1408 total image)
-    let layout = TextureAtlasLayout::from_grid(UVec2::splat(352), 8, 4, None, None);
+    // let layout = TextureAtlasLayout::from_grid(UVec2::splat(352), 8, 4, None, None);
 
     let walkcycle_image: Handle<Image> = asset_server
         .load("custom/sprites/people/badlands_bart_spritesheet_walkcycle_generated.png");

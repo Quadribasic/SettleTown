@@ -35,6 +35,9 @@ pub struct SplashScreenTextUpdateEvent(pub String);
 
 pub struct SettleTownLoadingSplashScreenPlugin;
 
+pub const SPLASH_SCREEN_WINDOW_WIDTH: f32 = 800.0;
+pub const SPLASH_SCREEN_WINDOW_HEIGHT: f32 = 600.0;
+
 impl SettleTownLoadingSplashScreenPlugin {
     fn setup(
         mut commands: Commands,
@@ -53,7 +56,7 @@ impl SettleTownLoadingSplashScreenPlugin {
             present_mode: bevy::window::PresentMode::AutoVsync,
             mode: bevy::window::WindowMode::Windowed,
             position: WindowPosition::default(),
-            resolution: (800.0, 600.0).into(),
+            resolution: (SPLASH_SCREEN_WINDOW_WIDTH, SPLASH_SCREEN_WINDOW_HEIGHT).into(),
             resize_constraints: WindowResizeConstraints::default(),
             resizable: false,
             enabled_buttons: bevy::window::EnabledButtons {

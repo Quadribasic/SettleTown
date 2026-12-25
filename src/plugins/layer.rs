@@ -440,40 +440,29 @@ impl GroundLayerBuilder {
             let top_left = self
                 .edge_map
                 .get(&(base_tile_type.clone(), EdgeDirection::OutsideTopLeft));
-            if top_left.is_some() {
-                let tile_type = top_left.unwrap();
-                self.ground_layer
-                    .set_tile_type_at(0, map_size.1 - 1, tile_type.clone());
-            }
+            let tile_type = top_left.unwrap_or(&GroundTileType::Grass);
+            self.ground_layer
+                .set_tile_type_at(0, map_size.1 - 1, tile_type.clone());
 
             let top_right = self
                 .edge_map
                 .get(&(base_tile_type.clone(), EdgeDirection::OutsideTopRight));
-            if top_right.is_some() {
-                let tile_type = top_right.unwrap();
-                self.ground_layer.set_tile_type_at(
-                    map_size.0 - 1,
-                    map_size.1 - 1,
-                    tile_type.clone(),
-                );
-            }
+            let tile_type = top_right.unwrap_or(&GroundTileType::Grass);
+            self.ground_layer
+                .set_tile_type_at(map_size.0 - 1, map_size.1 - 1, tile_type.clone());
 
             let bottom_left = self
                 .edge_map
                 .get(&(base_tile_type.clone(), EdgeDirection::OutsideBottomLeft));
-            if bottom_left.is_some() {
-                let tile_type = bottom_left.unwrap();
-                self.ground_layer.set_tile_type_at(0, 0, tile_type.clone());
-            }
+            let tile_type = bottom_left.unwrap_or(&GroundTileType::Grass);
+            self.ground_layer.set_tile_type_at(0, 0, tile_type.clone());
 
             let bottom_right = self
                 .edge_map
                 .get(&(base_tile_type.clone(), EdgeDirection::OutsideBottomRight));
-            if bottom_right.is_some() {
-                let tile_type = bottom_right.unwrap();
-                self.ground_layer
-                    .set_tile_type_at(map_size.0 - 1, 0, tile_type.clone());
-            }
+            let tile_type = bottom_right.unwrap_or(&GroundTileType::Grass);
+            self.ground_layer
+                .set_tile_type_at(map_size.0 - 1, 0, tile_type.clone());
         }
     }
 

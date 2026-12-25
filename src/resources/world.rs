@@ -4,11 +4,13 @@ use bevy::{
 };
 
 #[derive(Debug, Resource)]
+#[allow(dead_code)]
 pub struct WorldCoordinates {
     coordinate_rect: Rect,
 }
 
 impl WorldCoordinates {
+    #[allow(dead_code)]
     pub fn new(
         tile_size_x: f32,
         tile_size_y: f32,
@@ -29,18 +31,22 @@ impl WorldCoordinates {
         }
     }
 
+    #[allow(dead_code)]
     pub fn get_min_x(&self) -> f32 {
         self.coordinate_rect.min.x
     }
 
+    #[allow(dead_code)]
     pub fn get_max_x(&self) -> f32 {
         self.coordinate_rect.max.x
     }
 
+    #[allow(dead_code)]
     pub fn get_min_y(&self) -> f32 {
         self.coordinate_rect.min.y
     }
 
+    #[allow(dead_code)]
     pub fn get_max_y(&self) -> f32 {
         self.coordinate_rect.max.y
     }

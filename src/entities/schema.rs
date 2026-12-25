@@ -1,3 +1,5 @@
+use bevy::asset::Asset;
+use bevy::reflect::TypePath;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
@@ -7,7 +9,14 @@ pub const ENTITY_FILE_EXTENSION: &str = "entity.json";
 #[derive(Debug)]
 pub enum EntitySchemaError {
     Parse(serde_json::Error),
-    UnsupportedSchemaVersion { found: u32, expected: u32 },
+    UnsupportedSchemaVersion {
+        found: u32,
+        expected: u32,
+    },
+    InvalidField {
+        field: &'static str,
+        reason: &'static str,
+    },
 }
 
 impl fmt::Display for EntitySchemaError {
@@ -22,6 +31,9 @@ impl fmt::Display for EntitySchemaError {
                     "Unsupported entity schema_version {found} (expected {expected})"
                 )
             }
+            EntitySchemaError::InvalidField { field, reason } => {
+                write!(f, "Invalid entity field '{field}': {reason}")
+            }
         }
     }
 }
@@ -30,7 +42,8 @@ impl std::error::Error for EntitySchemaError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             EntitySchemaError::Parse(err) => Some(err),
-            EntitySchemaError::UnsupportedSchemaVersion { .. } => None,
+            EntitySchemaError::UnsupportedSchemaVersion { .. }
+            | EntitySchemaError::InvalidField { .. } => None,
         }
     }
 }
@@ -41,7 +54,7 @@ impl From<serde_json::Error> for EntitySchemaError {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Asset, TypePath, Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EntityDefinition {
     pub schema_version: u32,
     pub id: String,
@@ -56,14 +69,23 @@ pub struct EntityDefinition {
 }
 
 impl EntityDefinition {
-    /// Deserializes an `EntityDefinition` from `.entity.json` text and validates `schema_version`.
+    /// Deserializes an `EntityDefinition` from `.entity.json` text and validates it.
+    #[allow(dead_code)]
     pub fn from_json_str(json: &str) -> Result<Self, EntitySchemaError> {
         let def: Self = serde_json::from_str(json)?;
         def.validate()?;
         Ok(def)
     }
 
+    /// Deserializes an `EntityDefinition` from raw UTF-8 JSON bytes and validates it.
+    pub fn from_json_bytes(bytes: &[u8]) -> Result<Self, EntitySchemaError> {
+        let def: Self = serde_json::from_slice(bytes)?;
+        def.validate()?;
+        Ok(def)
+    }
+
     /// Serializes the `EntityDefinition` to pretty-printed JSON.
+    #[allow(dead_code)]
     pub fn to_json_string_pretty(&self) -> Result<String, serde_json::Error> {
         serde_json::to_string_pretty(self)
     }
@@ -74,6 +96,38 @@ impl EntityDefinition {
                 found: self.schema_version,
                 expected: SUPPORTED_SCHEMA_VERSION,
             });
+        }
+        if self.id.trim().is_empty() {
+            return Err(EntitySchemaError::InvalidField {
+                field: "id",
+                reason: "must not be empty",
+            });
+        }
+        if self.display_name.trim().is_empty() {
+            return Err(EntitySchemaError::InvalidField {
+                field: "display_name",
+                reason: "must not be empty",
+            });
+        }
+        if self.sprite.path.trim().is_empty() {
+            return Err(EntitySchemaError::InvalidField {
+                field: "sprite.path",
+                reason: "must not be empty",
+            });
+        }
+        if self.sprite.render_size[0] <= 0.0 || self.sprite.render_size[1] <= 0.0 {
+            return Err(EntitySchemaError::InvalidField {
+                field: "sprite.render_size",
+                reason: "width and height must be greater than 0",
+            });
+        }
+        if let Some(collider) = &self.collider {
+            if collider.size[0] <= 0.0 || collider.size[1] <= 0.0 {
+                return Err(EntitySchemaError::InvalidField {
+                    field: "collider.size",
+                    reason: "width and height must be greater than 0",
+                });
+            }
         }
         Ok(())
     }

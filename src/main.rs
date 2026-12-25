@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use crate::entities::EntityAssetPlugin;
 use crate::{
     event_handling::events::{listen_for_file_open_requested, FileOpenRequestedEvent},
     resources::config::{KeyMapping, SettleTownKeyboardMapping},
@@ -10,7 +11,7 @@ use bevy::{
     tasks::{block_on, futures_lite::future, AsyncComputeTaskPool, Task},
     window::WindowPlugin,
 };
-use clap::{command, Parser};
+use clap::Parser;
 use plugins::{
     game_world_window::{
         SettleTownGameWorldWindowPlugin, DEFAULT_WINDOW_HEIGHT, DEFAULT_WINDOW_WIDTH,
@@ -123,6 +124,7 @@ fn main() {
             window_width: DEFAULT_WINDOW_WIDTH as i32,
             window_height: DEFAULT_WINDOW_HEIGHT as i32,
         });
+        app.add_plugins(EntityAssetPlugin);
 
         let mut keyboard_mapping = SettleTownKeyboardMapping::new();
         keyboard_mapping.add_mapping(KeyMapping {

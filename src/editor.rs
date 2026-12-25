@@ -10,7 +10,7 @@ use clap::Parser;
 use resources::config::{KeyMapping, SettleTownKeyboardMapping};
 use systems::keyboard_input::handle_key;
 
-use crate::event_handling::events::FileOpenRequestedEvent;
+use crate::{entities::EntityAssetPlugin, event_handling::events::FileOpenRequestedEvent};
 
 // mod components;
 // mod plugins;
@@ -42,8 +42,11 @@ pub struct EntityCamera;
 #[derive(Resource)]
 pub struct EditableEntity;
 
+pub const DEFAULT_RES_WIDTH: f32 = 800.0f32;
+pub const DEFAULT_RES_HEIGHT: f32 = 600.0f32;
+
 fn main() {
-    let args = Args::parse();
+    let _args = Args::parse();
 
     // Create the app and and default plugins before all else because this sets
     // up logging and other things that are necessary for the rest of the application.
@@ -54,7 +57,7 @@ fn main() {
             primary_window: Some(Window {
                 title: "SettleTown Entity Editor".into(),
                 name: Some("quadribasic.com".into()),
-                resolution: (800., 600.).into(),
+                resolution: (DEFAULT_RES_WIDTH, DEFAULT_RES_HEIGHT).into(),
                 present_mode: PresentMode::AutoVsync,
 
                 // Tells Wasm to resize the window according to the available canvas
@@ -116,6 +119,8 @@ fn main() {
             make_visible,
         ),
     );
+
+    app.add_plugins(EntityAssetPlugin);
 
     app.run();
 }
@@ -214,11 +219,11 @@ fn setup_system(
         // Spawn a 2D camera that will render the scene.
         commands.spawn((Camera2d, EntityCamera));
 
-        let shortcut_for_load_file = keyboard_mapping
+        let _shortcut_for_load_file = keyboard_mapping
             .get_shortcut_for_event(
-                (&event_handling::events::ShortcutableEvent::FileOpenRequested(
+                &event_handling::events::ShortcutableEvent::FileOpenRequested(
                     FileOpenRequestedEvent,
-                )),
+                ),
             )
             .unwrap_or_else(|| "CMD+O".to_string());
         // Spawn some text indicating that no entities are loaded.
@@ -307,7 +312,7 @@ fn spawn_nested_text_bundle(
 }
 
 fn listen_for_file_open_requested(
-    mut commands: Commands,
+    _commands: Commands,
     mut file_open_requested_events: EventReader<FileOpenRequestedEvent>,
 ) {
     for event in file_open_requested_events.read() {

@@ -56,6 +56,7 @@ where
 
 /// An event that is emitted when an entity is loaded in the editor.
 #[derive(Debug, Event)]
+#[allow(dead_code)]
 pub struct EntityLoadedEvent;
 
 // Editor Events
@@ -64,6 +65,7 @@ pub struct EntityLoadedEvent;
 #[derive(Debug, Event, Clone, PartialEq, Eq, Hash)]
 pub struct FileOpenRequestedEvent;
 
+#[allow(dead_code)]
 pub fn listen_for_file_open_requested(
     mut file_open_requested_events: EventReader<FileOpenRequestedEvent>,
 ) {
