@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "id": "deciduous_tree_1",
+  "display_name": "Deciduous Tree 1",
+  "entity_type": "static",
+  "sprite": {
+    "path": "sprites/world/static/deciduous-tree-1.png",
+    "render_size": [
+      64.0,
+      64.0
+    ],
+    "y_sort_offset": 0.0
+  },
+  "collider": {
+    "shape": "aabb",
+    "offset": [
+      0.0,
+      -20.0
+    ],
+    "size": [
+      32.0,
+      18.0
+    ],
+    "solid": true
+  },
+  "tags": []
+}
