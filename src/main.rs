@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use crate::entities::EntityAssetPlugin;
+use crate::systems::aabb_rendering::{draw_collider_aabbs, toggle_aabb_rendering};
 use crate::{
     event_handling::events::{listen_for_file_open_requested, FileOpenRequestedEvent},
     resources::config::{KeyMapping, SettleTownKeyboardMapping},
@@ -116,6 +117,11 @@ fn main() {
         app.add_systems(
             Update,
             poll_layer_stack_task.run_if(in_state(LoadingState::CreatingGameWorld)),
+        );
+
+        app.add_systems(
+            Update,
+            (toggle_aabb_rendering, draw_collider_aabbs).run_if(in_state(GameState::InGameWorld)),
         );
 
         app.add_plugins(SettleTownGameWorldWindowPlugin {

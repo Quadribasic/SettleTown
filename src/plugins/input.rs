@@ -9,22 +9,51 @@ use super::{
     player_character::{PlayerCharacter, PLAYER_CHARACTER_RUN_FPS, PLAYER_CHARACTER_WALK_FPS},
 };
 
-use crate::{components::sprites::Direction, resources::world::WorldCoordinates};
+use crate::{
+    components::sprites::Direction, entities::Collider, resources::world::WorldCoordinates,
+};
 
-// A query for assets that apparel pieces for a character. These have a direction and a
-// texture atlas from which the sprites are retrieved. They are children of the character asset.
+// /// A query for assets that apparel pieces for a character. These have a direction and a
+// /// texture atlas from which the sprites are retrieved. They are children of the character asset.
 // type ApparelQuery<'a> = (&'a Parent, &'a mut Direction, &'a mut TextureAtlas);
 
-/// A query for assets that are cameras in the scene.
+/// A query for assets that are cameras in the scene. This returns THE COMPONENTS we want
+/// to manipulate, in this case on the Camera entity.
 type CameraQuery<'a> = (&'a mut Camera, &'a mut Transform, &'a GlobalTransform);
 
-/// A query for assets that are players (a specific type of character) in the scene.
+/// A filter for cameras that are the overhead map camera, but not the player character.
+/// Filters are like the WHERE clause of a SQL query. They filter out entities that don't match the
+/// criteria. It tells us WHICH entities we want to manipulate, in this case, the camera Entity.
+type CameraFilter = (With<OverheadMapCamera>, Without<PlayerCharacter>);
+
+/// A query for assets that are colliders in the scene. This returns the components we want to
+/// manipulate, in this case on the Collider entity.
+type WorldColliderQuery<'a> = (&'a Transform, &'a Collider);
+
+/// A filter for colliders that are not the player character and not the overhead map camera.
+type WorldColliderFilter = (Without<PlayerCharacter>, Without<OverheadMapCamera>);
+
+/// Components fetched for the player character to update facing, movement, sprite atlas, animation,
+/// and collision checks.
 type PlayerQuery<'a> = (
     &'a mut Direction,
     &'a mut Transform,
     &'a mut Sprite,
     &'a mut AnimationConfig,
+    &'a Collider,
 );
+
+/// Returns `true` if placing `player_collider` at `candidate_pos` overlaps any solid collider.
+fn collides_with_solid(
+    candidate_pos: Vec2,
+    player_collider: &Collider,
+    colliders: &Query<WorldColliderQuery, WorldColliderFilter>,
+) -> bool {
+    colliders.iter().any(|(transform, collider)| {
+        collider.solid
+            && player_collider.intersects(candidate_pos, collider, transform.translation.truncate())
+    })
+}
 
 /// A resource that tracks whether or not the input system is active. When we receive a
 /// `CameraSetupEvent`, we'll set this to `true`, which will enable the keyboard input
@@ -38,8 +67,9 @@ pub struct InputSystemState {
 // complex.
 fn keyboard_input_system(
     keyboard_input: Res<ButtonInput<KeyCode>>,
-    mut camera: Single<CameraQuery, (With<OverheadMapCamera>, Without<PlayerCharacter>)>,
-    mut player_char: Single<PlayerQuery, With<PlayerCharacter>>,
+    mut camera: Single<CameraQuery, CameraFilter>,
+    player_char: Single<PlayerQuery, With<PlayerCharacter>>,
+    colliders: Query<WorldColliderQuery, WorldColliderFilter>,
     world_coords: Res<WorldCoordinates>,
     viewport_size: Res<ViewportWorldSize>,
 ) {
@@ -47,99 +77,90 @@ fn keyboard_input_system(
         std::process::exit(0);
     }
 
-    let mut horizontal_camera_movement = 0.0;
-    let mut vertical_camera_movement = 0.0;
+    let (mut direction, mut transform, mut sprite, mut anim_config, player_collider) =
+        player_char.into_inner();
 
     let mut shift_multiplier = 1.0;
 
     // If we have the SHIFT key pressed, then we'll increase the rate of transition rate.
     if keyboard_input.pressed(KeyCode::ShiftLeft) || keyboard_input.pressed(KeyCode::ShiftRight) {
         shift_multiplier = 10.0;
-        player_char.3.fps = PLAYER_CHARACTER_RUN_FPS;
+        anim_config.fps = PLAYER_CHARACTER_RUN_FPS;
     } else {
-        player_char.3.fps = PLAYER_CHARACTER_WALK_FPS;
+        anim_config.fps = PLAYER_CHARACTER_WALK_FPS;
     }
 
-    let player_char_original_pos = player_char.1.translation;
+    let player_char_original_pos = transform.translation;
+    let step = shift_multiplier * PLAYER_MOVEMENT_SPEED;
 
-    // Update the player character's facing direction and the position of the
-    // player character.
+    let mut delta_x = 0.0;
+    let mut delta_y = 0.0;
+
+    // Update the player character's facing direction and desired movement delta.
     // XXX_jwir3: The side position of the player character sprite should
     // override the north/south position when two directional keys are
     // pressed, moving the character diagonally.
-    let mut pc_movement: Vec3 = player_char.1.translation;
     if [KeyCode::ArrowRight, KeyCode::KeyD]
         .iter()
         .any(|&key| keyboard_input.pressed(key))
     {
-        // info!("Setting direction to EAST");
-        *player_char.0 = Direction::East;
-        pc_movement = Vec3::new(
-            pc_movement.x + shift_multiplier * PLAYER_MOVEMENT_SPEED,
-            pc_movement.y,
-            pc_movement.z,
-        );
-        horizontal_camera_movement += shift_multiplier * PLAYER_MOVEMENT_SPEED;
+        *direction = Direction::East;
+        delta_x += step;
     } else if [KeyCode::ArrowLeft, KeyCode::KeyA]
         .iter()
         .any(|&key| keyboard_input.pressed(key))
     {
-        *player_char.0 = Direction::West;
-        // info!("Setting direction to WEST");
-        pc_movement = Vec3::new(
-            pc_movement.x - shift_multiplier * PLAYER_MOVEMENT_SPEED,
-            pc_movement.y,
-            pc_movement.z,
-        );
-        horizontal_camera_movement -= shift_multiplier * PLAYER_MOVEMENT_SPEED;
+        *direction = Direction::West;
+        delta_x -= step;
     }
 
     if [KeyCode::ArrowUp, KeyCode::KeyW]
         .iter()
         .any(|&key| keyboard_input.pressed(key))
     {
-        *player_char.0 = Direction::North;
-        // info!("Setting direction to NORTH");
-        pc_movement = Vec3::new(
-            pc_movement.x,
-            pc_movement.y + shift_multiplier * PLAYER_MOVEMENT_SPEED,
-            pc_movement.z,
-        );
-        vertical_camera_movement += shift_multiplier * PLAYER_MOVEMENT_SPEED;
+        *direction = Direction::North;
+        delta_y += step;
     } else if [KeyCode::ArrowDown, KeyCode::KeyS]
         .iter()
         .any(|&key| keyboard_input.pressed(key))
     {
-        *player_char.0 = Direction::South;
-        // info!("Setting direction to SOUTH");
-        pc_movement = Vec3::new(
-            pc_movement.x,
-            pc_movement.y - shift_multiplier * PLAYER_MOVEMENT_SPEED,
-            pc_movement.z,
-        );
-
-        vertical_camera_movement -= shift_multiplier * PLAYER_MOVEMENT_SPEED;
+        *direction = Direction::South;
+        delta_y -= step;
     }
 
-    pc_movement = Vec3::new(
-        f32::max(
-            f32::min(pc_movement.x, world_coords.get_max_x()),
-            world_coords.get_min_x(),
-        ),
-        f32::max(
-            f32::min(pc_movement.y, world_coords.get_max_y()),
-            world_coords.get_min_y(),
-        ),
-        pc_movement.z,
-    );
+    // Resolve X and Y axes independently so diagonal movement slides along colliders.
+    let mut resolved = player_char_original_pos;
+
+    if delta_x != 0.0 {
+        let candidate_x =
+            (resolved.x + delta_x).clamp(world_coords.get_min_x(), world_coords.get_max_x());
+        if !collides_with_solid(
+            Vec2::new(candidate_x, resolved.y),
+            player_collider,
+            &colliders,
+        ) {
+            resolved.x = candidate_x;
+        }
+    }
+
+    if delta_y != 0.0 {
+        let candidate_y =
+            (resolved.y + delta_y).clamp(world_coords.get_min_y(), world_coords.get_max_y());
+        if !collides_with_solid(
+            Vec2::new(resolved.x, candidate_y),
+            player_collider,
+            &colliders,
+        ) {
+            resolved.y = candidate_y;
+        }
+    }
 
     // Set the sprite's translation
-    player_char.1.translation = pc_movement;
+    transform.translation = resolved;
 
-    // info!(
-    //     "Player is now at: ({:?}, {:?})",
-    //     player_char.1.translation.x, player_char.1.translation.y
-    // );
+    // Derive camera movement from actual displacement so the camera stops when blocked.
+    let mut horizontal_camera_movement = resolved.x - player_char_original_pos.x;
+    let mut vertical_camera_movement = resolved.y - player_char_original_pos.y;
 
     let is_moving = [
         KeyCode::ArrowRight,
@@ -154,17 +175,17 @@ fn keyboard_input_system(
     .iter()
     .any(|key| keyboard_input.pressed(*key));
 
-    player_char.3.should_run_animation = is_moving;
+    anim_config.should_run_animation = is_moving;
 
     // Also update the animation for the direction the player is facing
-    let row = player_char.0.to_row();
+    let row = direction.to_row();
     let first_index = row * SPRITE_FRAMES_PER_ROW;
     let last_index = first_index + (SPRITE_FRAMES_PER_ROW - 1);
 
-    player_char.3.first_sprite_index = first_index;
-    player_char.3.last_sprite_index = last_index;
+    anim_config.first_sprite_index = first_index;
+    anim_config.last_sprite_index = last_index;
 
-    if let Some(atlas) = &mut player_char.2.texture_atlas {
+    if let Some(atlas) = &mut sprite.texture_atlas {
         if atlas.index < first_index || atlas.index > last_index {
             atlas.index = first_index;
         }
@@ -186,7 +207,7 @@ fn keyboard_input_system(
         .unwrap();
 
     let distance_to_center_before_move = (player_char_original_pos - viewport_center_world).abs();
-    let distance_to_center_after_move = (player_char.1.translation - viewport_center_world).abs();
+    let distance_to_center_after_move = (transform.translation - viewport_center_world).abs();
 
     if distance_to_center_before_move.x > distance_to_center_after_move.x {
         horizontal_camera_movement = 0.0;
@@ -195,19 +216,6 @@ fn keyboard_input_system(
     if distance_to_center_before_move.y > distance_to_center_after_move.y {
         vertical_camera_movement = 0.0;
     }
-
-    // info!(
-    //     "Distance to camera center before move: {:?}",
-    //     distance_to_center_before_move
-    // );
-    // info!(
-    //     "Distance to camera center after move: {:?}",
-    //     distance_to_center_after_move
-    // );
-    // info!(
-    //     "Viewport center (in world coords): ({:?}, {:?})",
-    //     viewport_center_world.x, viewport_center_world.y
-    // );
 
     camera.1.translation = Vec3::new(
         f32::max(

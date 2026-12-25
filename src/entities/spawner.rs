@@ -42,6 +42,15 @@ impl Collider {
         let half = self.size * 0.5;
         (center - half, center + half)
     }
+
+    /// Returns `true` if this collider overlaps `other` in world space.
+    #[allow(dead_code)]
+    pub fn intersects(&self, self_position: Vec2, other: &Collider, other_position: Vec2) -> bool {
+        let (a_min, a_max) = self.world_bounds(self_position);
+        let (b_min, b_max) = other.world_bounds(other_position);
+
+        a_min.x < b_max.x && a_max.x > b_min.x && a_min.y < b_max.y && a_max.y > b_min.y
+    }
 }
 
 impl From<&ColliderSpec> for Collider {
@@ -204,5 +213,28 @@ mod tests {
         let sprite = entity_ref.get::<Sprite>().expect("missing Sprite");
         assert_eq!(sprite.custom_size, Some(Vec2::new(32.0, 32.0)));
         assert_eq!(sprite.rect, Some(Rect::new(64.0, 32.0, 96.0, 64.0)));
+    }
+
+    #[test]
+    fn collider_blocks_tree_trunk_but_allows_walking_behind_canopy() {
+        let player_collider = Collider {
+            offset: Vec2::new(0.0, -24.0),
+            size: Vec2::new(28.0, 14.0),
+            solid: true,
+        };
+        let tree_collider = Collider {
+            offset: Vec2::new(0.0, -76.0),
+            size: Vec2::new(44.0, 24.0),
+            solid: true,
+        };
+        let tree_pos = Vec2::ZERO;
+
+        // Player feet positioned directly inside the trunk collider at y = -76
+        let colliding_player_pos = Vec2::new(0.0, -52.0);
+        assert!(player_collider.intersects(colliding_player_pos, &tree_collider, tree_pos));
+
+        // Player standing behind the upper canopy (above trunk)
+        let behind_canopy_pos = Vec2::new(0.0, 20.0);
+        assert!(!player_collider.intersects(behind_canopy_pos, &tree_collider, tree_pos));
     }
 }

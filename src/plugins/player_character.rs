@@ -1,13 +1,12 @@
 use bevy::{
     app::Plugin,
     asset::{AssetServer, Assets, Handle},
-    gizmos::gizmos::Gizmos,
     image::Image,
     log::info,
     math::{UVec2, Vec3},
     prelude::{
-        Color, Commands, Component, OnEnter, Query, Res, ResMut, Sprite, TextureAtlas,
-        TextureAtlasLayout, Transform, Update, Vec2, With,
+        Commands, Component, OnEnter, Res, ResMut, Sprite, TextureAtlas, TextureAtlasLayout,
+        Transform, Vec2,
     },
 };
 
@@ -15,8 +14,8 @@ use bevy_state::state::States;
 
 use crate::{
     components::sprites::{Direction, DirectionalSprite, DirectionalSpriteBundle},
+    entities::Collider,
     plugins::animation::AnimationConfig,
-    resources::config::SettleTownConfig, // resources::config::SettleTownConfig,
 };
 
 pub const PLAYER_CHARACTER_WALK_FPS: u8 = 10;
@@ -35,7 +34,6 @@ impl<S: States> Plugin for SettleTownPlayerCharacterPlugin<S> {
             OnEnter(self.enabled_state.clone()),
             spawn_player_character_entity,
         );
-        app.add_systems(Update, draw_player_character_aabb);
     }
 }
 
@@ -94,31 +92,20 @@ fn spawn_player_character_entity(
         player_char_facing,
     );
 
+    // Inside spawn_player_character_entity:
+    let player_collider = Collider {
+        offset: Vec2::new(0.0, -24.0),
+        size: Vec2::new(28.0, 14.0),
+        solid: true,
+    };
+
     let bundle = (
         PlayerCharacter,
         pc_character_directional_bundle.clone(),
         pc_animation,
         DirectionalSprite,
+        player_collider,
     );
 
     let _player_character_entity = commands.spawn(bundle).id();
-}
-
-fn draw_player_character_aabb(
-    mut gizmos: Gizmos,
-    query: Query<&Transform, With<PlayerCharacter>>,
-    config: Res<SettleTownConfig>,
-) {
-    // If we don't have AABBs enabled, then don't draw them.
-    if !config.base_config.world.enable_aabbs {
-        return;
-    }
-
-    for transform in query.iter() {
-        // The player sprite is 64x64, centered at its translation
-        let size = Vec2::new(64.0, 64.0);
-        let min = transform.translation.truncate() - size / 2.0;
-        // let max = transform.translation.truncate() + size / 2.0;
-        gizmos.rect_2d(min + size / 2.0, size, Color::srgb(0.0, 1.0, 0.0));
-    }
 }
