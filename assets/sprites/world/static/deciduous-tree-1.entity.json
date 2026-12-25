@@ -6,22 +6,22 @@
   "sprite": {
     "path": "sprites/world/static/deciduous-tree-1.png",
     "render_size": [
-      64.0,
-      64.0
+      256.0,
+      256.0
     ],
-    "y_sort_offset": 0.0
+    "y_sort_offset": -96.0
   },
   "collider": {
     "shape": "aabb",
     "offset": [
       0.0,
-      -20.0
+      -96.0
     ],
     "size": [
-      32.0,
-      18.0
+      48.0,
+      28.0
     ],
     "solid": true
   },
-  "tags": []
+  "tags": ["harvestableResource:wood"]
 }

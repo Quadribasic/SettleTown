@@ -1,10 +1,13 @@
 use std::collections::HashMap;
 
 use bevy::{
-    app::Plugin,
-    asset::AssetServer,
+    app::{Plugin, Update},
+    asset::{AssetServer, Assets, Handle},
+    ecs::{component::Component, entity::Entity, system::Query},
+    math::Vec2,
     prelude::{Commands, Res, Resource},
     tasks::Task,
+    transform::components::Transform,
 };
 use bevy_ecs_tilemap::{
     map::{TilemapId, TilemapSize, TilemapTexture, TilemapTileSize, TilemapType},
@@ -17,10 +20,99 @@ use mapgen::{DrunkardsWalk, MapBuilder as MapgenMapBuilder, TileType};
 use rand::{thread_rng, Rng};
 use serde::{Deserialize, Serialize};
 
-use crate::resources::world::WorldCoordinates;
+use crate::{
+    entities::{schema::EntityDefinition, spawn_entity_from_definition, YSortOffset},
+    resources::world::WorldCoordinates,
+};
 
 pub const TILE_MAP_TILE_WIDTH: f32 = 32.0;
 pub const TILE_MAP_TILE_HEIGHT: f32 = 32.0;
+
+/// Self-contained world layers ordered from bottom to top.
+/// Entities only collide with and Y-sort against other entities on the same layer.
+#[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum WorldLayer {
+    Ground,
+    GroundDecoration1,
+    Foundation,
+    GroundDecoration2,
+    #[default]
+    Entity,
+    #[allow(dead_code)]
+    Floating,
+}
+
+impl WorldLayer {
+    pub const fn base_z(self) -> f32 {
+        match self {
+            Self::Ground => 0.0,
+            Self::GroundDecoration1 => 100.0,
+            Self::Foundation => 200.0,
+            Self::GroundDecoration2 => 300.0,
+            Self::Entity => 400.0,
+            Self::Floating => 500.0,
+        }
+    }
+
+    /// Computes a Y-sorted Z coordinate strictly inside this layer's 100-unit band.
+    pub fn y_sorted_z(self, y: f32, y_sort_offset: f32) -> f32 {
+        const BAND_MIDPOINT: f32 = 50.0;
+        const Y_SORT_SCALE: f32 = 0.001;
+        let ground_y = y + y_sort_offset;
+        self.base_z() + (BAND_MIDPOINT - ground_y * Y_SORT_SCALE).clamp(0.0, 99.9)
+    }
+}
+
+#[derive(Component)]
+struct PendingEntity {
+    handle: Handle<EntityDefinition>,
+    position: Vec2,
+    layer: WorldLayer,
+}
+
+fn spawn_starter_entities(mut commands: Commands, asset_server: Res<AssetServer>) {
+    let path = "sprites/world/static/deciduous-tree-1.entity.json";
+    let tree_handle: Handle<EntityDefinition> = asset_server.load(path);
+
+    commands.spawn(PendingEntity {
+        handle: tree_handle,
+        position: Vec2::new(160.0, 64.0),
+        layer: WorldLayer::Entity,
+    });
+}
+
+fn hydrate_spawned_entities(
+    mut commands: Commands,
+    asset_server: Res<AssetServer>,
+    definitions: Res<Assets<EntityDefinition>>,
+    query: Query<(Entity, &PendingEntity)>,
+) {
+    for (pending_entity, pending) in &query {
+        let Some(def) = definitions.get(&pending.handle) else {
+            continue;
+        };
+
+        let spawned =
+            spawn_entity_from_definition(&mut commands, &asset_server, def, pending.position);
+
+        let initial_z = pending
+            .layer
+            .y_sorted_z(pending.position.y, def.sprite.y_sort_offset);
+
+        commands.entity(spawned).insert((
+            pending.layer,
+            Transform::from_translation(pending.position.extend(initial_z)),
+        ));
+
+        commands.entity(pending_entity).despawn();
+    }
+}
+
+fn y_sort_entities(mut query: Query<(&mut Transform, &YSortOffset, &WorldLayer)>) {
+    for (mut transform, y_sort_offset, layer) in &mut query {
+        transform.translation.z = layer.y_sorted_z(transform.translation.y, y_sort_offset.0);
+    }
+}
 
 pub struct SettleTownLayerPlugin<S: States> {
     layer_width: usize,
@@ -42,8 +134,9 @@ impl<S: States> Plugin for SettleTownLayerPlugin<S> {
     fn build(&self, app: &mut bevy::prelude::App) {
         app.add_systems(
             OnEnter(self.enabled_state.clone()),
-            setup_rendering_of_layers,
+            (setup_rendering_of_layers, spawn_starter_entities),
         );
+        app.add_systems(Update, (hydrate_spawned_entities, y_sort_entities));
         app.add_plugins(TilemapPlugin);
         app.insert_resource(WorldCoordinates::new(
             TILE_MAP_TILE_WIDTH,
@@ -99,18 +192,28 @@ fn setup_rendering_of_layers(
         let grid_size = tile_size.into();
         let map_type = TilemapType::default();
 
-        commands.entity(tilemap_entity).insert(TilemapBundle {
-            grid_size,
-            map_type,
-            size: tilemap_size,
-            storage: tile_storage,
-            texture: TilemapTexture::Single(grass_texture),
-            tile_size,
-            anchor: TilemapAnchor::Center,
-            // transform: get_tilemap_center_transform(&tilemap_size, &grid_size, &map_type, 0.0),
-            // transform: Transform::from_xyz()
-            ..Default::default()
-        });
+        let tilemap_layer = match layer_num {
+            0 => WorldLayer::Ground,
+            1 => WorldLayer::GroundDecoration1,
+            2 => WorldLayer::Foundation,
+            3 => WorldLayer::GroundDecoration2,
+            _ => WorldLayer::GroundDecoration2,
+        };
+
+        commands.entity(tilemap_entity).insert((
+            tilemap_layer,
+            TilemapBundle {
+                grid_size,
+                map_type,
+                size: tilemap_size,
+                storage: tile_storage,
+                texture: TilemapTexture::Single(grass_texture),
+                tile_size,
+                anchor: TilemapAnchor::Center,
+                transform: Transform::from_xyz(0.0, 0.0, tilemap_layer.base_z()),
+                ..Default::default()
+            },
+        ));
     }
 }
 

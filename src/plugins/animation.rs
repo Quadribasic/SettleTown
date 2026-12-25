@@ -7,7 +7,7 @@ use bevy::{
         system::Single,
     },
     input::common_conditions::input_just_pressed,
-    log::info,
+    log::{debug, info},
     prelude::{Component, KeyCode, Query, Res, Sprite, State, With},
     time::{Time, Timer, TimerMode},
 };
@@ -125,7 +125,7 @@ pub fn execute_animations_indefinite(
                         // ... and reset the frame timer.
                         config.frame_timer = AnimationConfig::timer_from_fps(config.fps);
                     } else {
-                        info!(
+                        debug!(
                             "Updating frame from {:?} to {:?}",
                             atlas.index,
                             atlas.index + 1

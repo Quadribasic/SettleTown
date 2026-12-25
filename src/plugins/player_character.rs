@@ -14,8 +14,8 @@ use bevy_state::state::States;
 
 use crate::{
     components::sprites::{Direction, DirectionalSprite, DirectionalSpriteBundle},
-    entities::Collider,
-    plugins::animation::AnimationConfig,
+    entities::{Collider, YSortOffset},
+    plugins::{animation::AnimationConfig, layer::WorldLayer},
 };
 
 pub const PLAYER_CHARACTER_WALK_FPS: u8 = 10;
@@ -105,6 +105,8 @@ fn spawn_player_character_entity(
         pc_animation,
         DirectionalSprite,
         player_collider,
+        YSortOffset(-24.0),
+        WorldLayer::Entity,
     );
 
     let _player_character_entity = commands.spawn(bundle).id();
