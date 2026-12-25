@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "id": "fence_post_1",
+  "display_name": "Wooden Fence Post",
+  "entity_type": "static",
+  "sprite": {
+    "path": "sprites/world/static/fence-post-1.png",
+    "render_size": [48.0, 64.0],
+    "y_sort_offset": -24.0
+  },
+  "collider": {
+    "shape": "aabb",
+    "offset": [0.0, -22.0],
+    "size": [20.0, 14.0],
+    "solid": true
+  },
+  "tags": ["structure", "fence"]
+}

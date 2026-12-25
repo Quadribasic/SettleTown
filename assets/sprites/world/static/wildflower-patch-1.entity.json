@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "id": "wildflower_patch_1",
+  "display_name": "Wildflower Patch",
+  "entity_type": "static",
+  "sprite": {
+    "path": "sprites/world/static/wildflower-patch-1.png",
+    "render_size": [48.0, 48.0],
+    "y_sort_offset": 0.0
+  },
+  "collider": null,
+  "tags": ["flora", "decorative"]
+}

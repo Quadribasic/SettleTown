@@ -71,14 +71,66 @@ struct PendingEntity {
 }
 
 fn spawn_starter_entities(mut commands: Commands, asset_server: Res<AssetServer>) {
-    let path = "sprites/world/static/deciduous-tree-1.entity.json";
-    let tree_handle: Handle<EntityDefinition> = asset_server.load(path);
+    let starter_placements: &[(&str, Vec2, WorldLayer)] = &[
+        // Trees (test tall canopy Y-sorting + trunk blocking)
+        (
+            "sprites/world/static/deciduous-tree-1.entity.json",
+            Vec2::new(160.0, 64.0),
+            WorldLayer::Entity,
+        ),
+        (
+            "sprites/world/static/deciduous-tree-1.entity.json",
+            Vec2::new(-180.0, 120.0),
+            WorldLayer::Entity,
+        ),
+        (
+            "sprites/world/static/pine-tree-1.entity.json",
+            Vec2::new(-140.0, -96.0),
+            WorldLayer::Entity,
+        ),
+        // Boulder (test wide low obstacle + diagonal wall-sliding)
+        (
+            "sprites/world/static/boulder-1.entity.json",
+            Vec2::new(112.0, -96.0),
+            WorldLayer::Entity,
+        ),
+        // Row of fence posts (test tight repeated colliders + Y-sorting)
+        (
+            "sprites/world/static/fence-post-1.entity.json",
+            Vec2::new(-48.0, 144.0),
+            WorldLayer::Entity,
+        ),
+        (
+            "sprites/world/static/fence-post-1.entity.json",
+            Vec2::new(0.0, 144.0),
+            WorldLayer::Entity,
+        ),
+        (
+            "sprites/world/static/fence-post-1.entity.json",
+            Vec2::new(48.0, 144.0),
+            WorldLayer::Entity,
+        ),
+        // Non-blocking ground decorations (collider: null, lower layer)
+        (
+            "sprites/world/static/wildflower-patch-1.entity.json",
+            Vec2::new(64.0, -24.0),
+            WorldLayer::GroundDecoration2,
+        ),
+        (
+            "sprites/world/static/wildflower-patch-1.entity.json",
+            Vec2::new(-72.0, 40.0),
+            WorldLayer::GroundDecoration2,
+        ),
+    ];
 
-    commands.spawn(PendingEntity {
-        handle: tree_handle,
-        position: Vec2::new(160.0, 64.0),
-        layer: WorldLayer::Entity,
-    });
+    for &(path, position, layer) in starter_placements {
+        let handle: Handle<EntityDefinition> = asset_server.load(path);
+        commands.spawn(PendingEntity {
+            handle,
+            position,
+            layer,
+        });
+    }
 }
 
 fn hydrate_spawned_entities(

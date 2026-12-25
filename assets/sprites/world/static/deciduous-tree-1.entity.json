@@ -23,5 +23,5 @@
     ],
     "solid": true
   },
-  "tags": ["harvestableResource:wood"]
+  "tags": ["flora", "tree", "harvestableResource:wood"]
 }
