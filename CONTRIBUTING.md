@@ -19,6 +19,7 @@ SettleTown uses [Gitmoji](https://gitmoji.dev/) shortcodes at the start of commi
 | `:book:` / `:pencil2:` | 📖 / ✏️ | Design documents and documentation |
 | `:speaker:` | 🔊 | Audio and sound effects |
 | `:bug:` | 🐛 | Bug fixes |
+| `:robot:` | 🤖 | Agentic development (`AGENTS.md`, agent rules, and AI-assisted workflow updates) |
 
 ### Example
 
