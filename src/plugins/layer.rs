@@ -485,11 +485,6 @@ impl GroundLayerBuilder {
                                 .set_tile_type_at(i, j, alternative_type.clone());
                         }
                     }
-                } else {
-                    panic!(
-                        "Cannot add an alternative for tile because there is nothing at ({}, {})",
-                        i, j
-                    );
                 }
             }
         }
@@ -585,26 +580,31 @@ impl GroundLayerBuilder {
 
     fn replace_tiles_along_edge(&mut self, direction: EdgeDirection) {
         let map_size = self.ground_layer.get_size();
+        if map_size.0 < 2 || map_size.1 < 2 {
+            return;
+        }
         if let Some(default_tile) = self.ground_layer.get_default_tile_type() {
             if let Some(replacement_tile) = self.edge_map.get(&(default_tile, direction.clone())) {
                 if direction == EdgeDirection::Top || direction == EdgeDirection::Bottom {
-                    let mut y_value = 0;
-                    if direction == EdgeDirection::Top {
-                        y_value = map_size.1 - 1
-                    }
+                    let y_value = if direction == EdgeDirection::Top {
+                        map_size.1 - 1
+                    } else {
+                        0
+                    };
 
                     for i in 0..map_size.0 {
-                        self.ground_layer
+                        self.ground_decoration_layer
                             .set_tile_type_at(i, y_value, replacement_tile.clone());
                     }
                 } else if direction == EdgeDirection::Left || direction == EdgeDirection::Right {
-                    let mut x_value = 0;
-                    if direction == EdgeDirection::Right {
-                        x_value = map_size.0 - 1
-                    }
+                    let x_value = if direction == EdgeDirection::Right {
+                        map_size.0 - 1
+                    } else {
+                        0
+                    };
 
                     for j in 0..map_size.1 {
-                        self.ground_layer
+                        self.ground_decoration_layer
                             .set_tile_type_at(x_value, j, replacement_tile.clone());
                     }
                 }
@@ -614,32 +614,36 @@ impl GroundLayerBuilder {
 
     fn replace_tiles_in_corners_of_map(&mut self) {
         let map_size = self.ground_layer.get_size();
+        if map_size.0 < 2 || map_size.1 < 2 {
+            return;
+        }
         if let Some(base_tile_type) = self.ground_layer.get_default_tile_type() {
             let top_left = self
                 .edge_map
                 .get(&(base_tile_type.clone(), EdgeDirection::OutsideTopLeft));
             let tile_type = top_left.unwrap_or(&GroundTileType::Grass);
-            self.ground_layer
+            self.ground_decoration_layer
                 .set_tile_type_at(0, map_size.1 - 1, tile_type.clone());
 
             let top_right = self
                 .edge_map
                 .get(&(base_tile_type.clone(), EdgeDirection::OutsideTopRight));
             let tile_type = top_right.unwrap_or(&GroundTileType::Grass);
-            self.ground_layer
+            self.ground_decoration_layer
                 .set_tile_type_at(map_size.0 - 1, map_size.1 - 1, tile_type.clone());
 
             let bottom_left = self
                 .edge_map
                 .get(&(base_tile_type.clone(), EdgeDirection::OutsideBottomLeft));
             let tile_type = bottom_left.unwrap_or(&GroundTileType::Grass);
-            self.ground_layer.set_tile_type_at(0, 0, tile_type.clone());
+            self.ground_decoration_layer
+                .set_tile_type_at(0, 0, tile_type.clone());
 
             let bottom_right = self
                 .edge_map
                 .get(&(base_tile_type.clone(), EdgeDirection::OutsideBottomRight));
             let tile_type = bottom_right.unwrap_or(&GroundTileType::Grass);
-            self.ground_layer
+            self.ground_decoration_layer
                 .set_tile_type_at(map_size.0 - 1, 0, tile_type.clone());
         }
     }
@@ -666,8 +670,8 @@ impl GroundLayerBuilder {
             // .with(AreaStartingPosition::new(XStart::CENTER, YStart::CENTER))
             .build_with_rng(rng);
 
-        for i in 0..map_size.0 {
-            for j in 0..map_size.1 {
+        for i in 2..map_size.0.saturating_sub(2) {
+            for j in 2..map_size.1.saturating_sub(2) {
                 let single_index = (j * map_size.0) + i;
                 if map.tiles[single_index] == TileType::Floor {
                     self.ground_layer.set_tile_type_at(i, j, tile_type.clone());
@@ -802,5 +806,71 @@ mod tests {
         assert_eq!(coords.get_max_x(), expected_half_w);
         assert_eq!(coords.get_min_y(), -expected_half_h);
         assert_eq!(coords.get_max_y(), expected_half_h);
+    }
+
+    #[test]
+    fn ground_layer_builder_clears_outer_ring_and_places_edges_inward() {
+        let params = WorldGenParams {
+            seed: 42,
+            world_size: WorldSize::Custom {
+                width: 16,
+                height: 16,
+            },
+            ..Default::default()
+        };
+        let (w, h) = params.dimensions();
+        let mut rng = params.create_rng();
+
+        let layers = GroundLayerBuilder::new(w, h, GroundTileType::Grass)
+            .add_edges_and_corner_tiles_for_base_tile(
+                GroundTileType::Grass,
+                vec![
+                    (
+                        EdgeDirection::OutsideTopLeft,
+                        GroundTileType::GrassEdgeOutsideTopLeft,
+                    ),
+                    (EdgeDirection::Top, GroundTileType::GrassEdgeTop),
+                    (
+                        EdgeDirection::OutsideTopRight,
+                        GroundTileType::GrassEdgeOutsideTopRight,
+                    ),
+                    (EdgeDirection::Right, GroundTileType::GrassEdgeRight),
+                    (
+                        EdgeDirection::OutsideBottomRight,
+                        GroundTileType::GrassEdgeOutsideBottomRight,
+                    ),
+                    (EdgeDirection::Bottom, GroundTileType::GrassEdgeBottom),
+                    (
+                        EdgeDirection::OutsideBottomLeft,
+                        GroundTileType::GrassEdgeOutsideBottomLeft,
+                    ),
+                    (EdgeDirection::Left, GroundTileType::GrassEdgeLeft),
+                ],
+            )
+            .generate_variegated_base(GroundTileType::RockyDirt, &mut rng)
+            .add_alternative_for(
+                GroundTileType::Grass,
+                GroundTileType::GrassAlternate1,
+                0.05,
+                &mut rng,
+            )
+            .build();
+
+        let ground = &layers[0];
+        let decoration = &layers[1];
+        assert_eq!(ground.get_tile_type_at(0, 0), Some(GroundTileType::Grass));
+        assert_eq!(ground.get_tile_type_at(15, 15), Some(GroundTileType::Grass));
+        assert_eq!(
+            decoration.get_tile_type_at(0, 0),
+            Some(GroundTileType::GrassEdgeOutsideBottomLeft)
+        );
+        assert_eq!(
+            decoration.get_tile_type_at(8, 0),
+            Some(GroundTileType::GrassEdgeBottom)
+        );
+        assert_eq!(
+            decoration.get_tile_type_at(15, 15),
+            Some(GroundTileType::GrassEdgeOutsideTopRight)
+        );
     }
 }
