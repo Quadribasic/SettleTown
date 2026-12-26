@@ -24,7 +24,7 @@ use crate::{
     entities::{schema::EntityDefinition, spawn_entity_from_definition, YSortOffset},
     resources::{
         elevation::{ElevationMap, HeightMap},
-        world::WorldCoordinates,
+        world::{PlayerSpawn, WorldCoordinates},
         world_gen::WorldGenParams,
     },
 };
@@ -284,11 +284,12 @@ fn setup_rendering_of_layers(
 }
 
 /// Output of the background world generation task, containing the rendered layer stack,
-/// continuous heightmap, and discrete elevation grid.
+/// continuous heightmap, discrete elevation grid, and safe player spawn position.
 pub struct GeneratedWorld {
     pub layer_stack: LayerStack,
     pub height_map: HeightMap,
     pub elevation_map: ElevationMap,
+    pub player_spawn: PlayerSpawn,
 }
 
 /// A resource that contains a task that will compute the necessary layers and elevation

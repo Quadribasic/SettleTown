@@ -19,13 +19,15 @@ use plugins::{
     },
     layer::{
         ComputeLayerTask, EdgeDirection, GeneratedWorld, GroundLayerBuilder, GroundTileType,
-        LayerStack,
+        LayerStack, TILE_MAP_TILE_HEIGHT, TILE_MAP_TILE_WIDTH,
     },
     splash_screen::SettleTownLoadingSplashScreenPlugin,
 };
 use resources::{
     config::SettleTownConfig,
     elevation::{ElevationMap, HeightMap},
+    rivers::carve_rivers,
+    world::{PlayerSpawn, WorldCoordinates},
     world_gen::WorldGenParams,
 };
 use states::game_states::{GameState, LoadingState};
@@ -208,10 +210,23 @@ fn create_game_world(
     let task: Task<GeneratedWorld> = thread_pool.spawn(async move {
         info!("Starting world creation with {:?}", params);
 
-        let height_map = HeightMap::generate(&params);
-        let elevation_map = ElevationMap::from_height_map(&height_map, &params);
-
         let (layer_width, layer_height) = params.dimensions();
+        let height_map = HeightMap::generate(&params);
+        let mut elevation_map = ElevationMap::from_height_map(&height_map, &params);
+        let _river_result = carve_rivers(&height_map, &mut elevation_map, &params);
+
+        let world_coords = WorldCoordinates::new(
+            TILE_MAP_TILE_WIDTH,
+            TILE_MAP_TILE_HEIGHT,
+            layer_width,
+            layer_height,
+        );
+        let player_spawn = PlayerSpawn::from_elevation_map(
+            &elevation_map,
+            &world_coords,
+            TILE_MAP_TILE_WIDTH,
+            TILE_MAP_TILE_HEIGHT,
+        );
         let mut rng = params.create_rng();
 
         let mut layer_stack = LayerStack::new();
@@ -301,6 +316,7 @@ fn create_game_world(
             layer_stack,
             height_map,
             elevation_map,
+            player_spawn,
         }
     });
 
@@ -318,6 +334,7 @@ fn poll_layer_stack_task(
         commands.insert_resource(generated.layer_stack);
         commands.insert_resource(generated.height_map);
         commands.insert_resource(generated.elevation_map);
+        commands.insert_resource(generated.player_spawn);
         next_state.set(LoadingState::ReticulatingSplines);
     }
 }

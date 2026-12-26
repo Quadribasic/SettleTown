@@ -11,8 +11,11 @@ use crate::{
         sprites::{Direction, SPRITE_FRAMES_PER_ROW},
     },
     entities::Collider,
-    plugins::layer::WorldLayer,
-    resources::world::WorldCoordinates,
+    plugins::layer::{WorldLayer, TILE_MAP_TILE_HEIGHT, TILE_MAP_TILE_WIDTH},
+    resources::{
+        elevation::{Elevation, ElevationMap},
+        world::WorldCoordinates,
+    },
 };
 
 const PLAYER_MOVEMENT_SPEED: f32 = 1.0;
@@ -158,12 +161,60 @@ fn collides_with_solid(
     })
 }
 
+/// Returns `true` if tile `(tx, ty)` is impassable (either [`Elevation::Water`] or on the
+/// outer edge of the map).
+fn is_impassable_tile(elevation_map: &ElevationMap, tx: usize, ty: usize) -> bool {
+    let width = elevation_map.width();
+    let height = elevation_map.height();
+    let is_edge = tx == 0 || tx + 1 >= width || ty == 0 || ty + 1 >= height;
+    is_edge || elevation_map.get(tx, ty) == Some(Elevation::Water)
+}
+
+/// Returns `true` if placing `player_collider` at `candidate_pos` overlaps any impassable tile
+/// ([`Elevation::Water`] or map-edge border tile) in `elevation_map`.
+fn collides_with_impassable_tile(
+    candidate_pos: Vec2,
+    player_collider: &Collider,
+    elevation_map: &ElevationMap,
+    world_coords: &WorldCoordinates,
+) -> bool {
+    let center = candidate_pos + player_collider.offset;
+    let half = player_collider.size * 0.5;
+    let epsilon = 0.01;
+
+    let min_corner = Vec2::new(center.x - half.x + epsilon, center.y - half.y + epsilon);
+    let max_corner = Vec2::new(center.x + half.x - epsilon, center.y + half.y - epsilon);
+
+    let Some((min_tx, min_ty)) =
+        world_coords.world_to_tile(min_corner, TILE_MAP_TILE_WIDTH, TILE_MAP_TILE_HEIGHT)
+    else {
+        return true;
+    };
+    let Some((max_tx, max_ty)) =
+        world_coords.world_to_tile(max_corner, TILE_MAP_TILE_WIDTH, TILE_MAP_TILE_HEIGHT)
+    else {
+        return true;
+    };
+
+    for ty in min_ty..=max_ty {
+        for tx in min_tx..=max_tx {
+            if is_impassable_tile(elevation_map, tx, ty) {
+                return true;
+            }
+        }
+    }
+
+    false
+}
+
 /// Applies movement intent to the player `Transform`, clamping to world bounds and
-/// resolving X/Y axes separately against solid colliders on the same `WorldLayer`.
+/// resolving X/Y axes separately against solid colliders on the same `WorldLayer`
+/// and impassable tiles ([`Elevation::Water`] and map-edge border tiles).
 fn apply_player_movement(
     player: Single<(&mut Transform, &Collider, &WorldLayer), With<PlayerCharacter>>,
     colliders: Query<WorldColliderQuery, WorldColliderFilter>,
     world_coords: Res<WorldCoordinates>,
+    elevation_map: Option<Res<ElevationMap>>,
     mut movement: ResMut<PlayerMovementFrame>,
 ) {
     let (mut transform, player_collider, player_layer) = player.into_inner();
@@ -173,12 +224,13 @@ fn apply_player_movement(
     if movement.delta.x != 0.0 {
         let candidate_x = (resolved.x + movement.delta.x)
             .clamp(world_coords.get_min_x(), world_coords.get_max_x());
-        if !collides_with_solid(
-            Vec2::new(candidate_x, resolved.y),
-            player_collider,
-            player_layer,
-            &colliders,
-        ) {
+        let candidate_pos = Vec2::new(candidate_x, resolved.y);
+        let blocked_by_tile = elevation_map.as_ref().is_some_and(|map| {
+            collides_with_impassable_tile(candidate_pos, player_collider, map, &world_coords)
+        });
+        if !blocked_by_tile
+            && !collides_with_solid(candidate_pos, player_collider, player_layer, &colliders)
+        {
             resolved.x = candidate_x;
         }
     }
@@ -186,12 +238,13 @@ fn apply_player_movement(
     if movement.delta.y != 0.0 {
         let candidate_y = (resolved.y + movement.delta.y)
             .clamp(world_coords.get_min_y(), world_coords.get_max_y());
-        if !collides_with_solid(
-            Vec2::new(resolved.x, candidate_y),
-            player_collider,
-            player_layer,
-            &colliders,
-        ) {
+        let candidate_pos = Vec2::new(resolved.x, candidate_y);
+        let blocked_by_tile = elevation_map.as_ref().is_some_and(|map| {
+            collides_with_impassable_tile(candidate_pos, player_collider, map, &world_coords)
+        });
+        if !blocked_by_tile
+            && !collides_with_solid(candidate_pos, player_collider, player_layer, &colliders)
+        {
             resolved.y = candidate_y;
         }
     }
@@ -558,5 +611,77 @@ mod tests {
             .unwrap()
             .index;
         assert_eq!(atlas_index, expected_idle);
+    }
+
+    #[test]
+    fn apply_player_movement_blocks_water_tiles_and_slides_along_shoreline() {
+        use crate::resources::elevation::HeightMap;
+
+        let mut world = World::new();
+        let coords = WorldCoordinates::new(TILE_MAP_TILE_WIDTH, TILE_MAP_TILE_HEIGHT, 4, 4);
+        let start_pos = coords.tile_to_world_center(1, 1, TILE_MAP_TILE_WIDTH, TILE_MAP_TILE_HEIGHT);
+        world.insert_resource(coords);
+
+        // 4x4 Flat grid with Water at tile (2, 1) directly east of the player.
+        let hm = HeightMap::from_raw(4, 4, vec![0.5; 16]);
+        let mut elev = ElevationMap::from_height_map_with_densities(&hm, 0.0, 0.0, 0);
+        elev.set(2, 1, Elevation::Water);
+        world.insert_resource(elev);
+
+        world.insert_resource(PlayerMovementFrame {
+            delta: Vec2::new(20.0, 6.0),
+            is_moving: true,
+            is_running: false,
+            ..default()
+        });
+
+        let player = spawn_test_player(&mut world, start_pos.extend(0.0), Direction::East);
+        // Zero collider offset so player center matches collider center.
+        world.get_mut::<Collider>(player).unwrap().offset = Vec2::ZERO;
+
+        world.run_system_once(apply_player_movement).unwrap();
+
+        let pos = world.get::<Transform>(player).unwrap().translation;
+        assert_eq!(pos.x, start_pos.x, "East movement into Water tile should be blocked");
+        assert_eq!(
+            pos.y,
+            start_pos.y + 6.0,
+            "North movement along Flat shoreline should still slide"
+        );
+    }
+
+    #[test]
+    fn apply_player_movement_blocks_map_edge_tiles() {
+        use crate::resources::elevation::HeightMap;
+
+        let mut world = World::new();
+        let coords = WorldCoordinates::new(TILE_MAP_TILE_WIDTH, TILE_MAP_TILE_HEIGHT, 4, 4);
+        // Start on inner Flat tile (1, 1) and try moving west onto edge tile (0, 1) and north onto (1, 2).
+        let start_pos = coords.tile_to_world_center(1, 1, TILE_MAP_TILE_WIDTH, TILE_MAP_TILE_HEIGHT);
+        world.insert_resource(coords);
+
+        let hm = HeightMap::from_raw(4, 4, vec![0.5; 16]);
+        let elev = ElevationMap::from_height_map_with_densities(&hm, 0.0, 0.0, 0);
+        world.insert_resource(elev);
+
+        world.insert_resource(PlayerMovementFrame {
+            delta: Vec2::new(-24.0, 6.0),
+            is_moving: true,
+            is_running: false,
+            ..default()
+        });
+
+        let player = spawn_test_player(&mut world, start_pos.extend(0.0), Direction::West);
+        world.get_mut::<Collider>(player).unwrap().offset = Vec2::ZERO;
+
+        world.run_system_once(apply_player_movement).unwrap();
+
+        let pos = world.get::<Transform>(player).unwrap().translation;
+        assert_eq!(pos.x, start_pos.x, "West movement onto edge tile (0, 1) should be blocked");
+        assert_eq!(
+            pos.y,
+            start_pos.y + 6.0,
+            "North movement onto inner tile (1, 2) should succeed"
+        );
     }
 }

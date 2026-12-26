@@ -19,6 +19,7 @@ use crate::{
     },
     entities::{Collider, YSortOffset},
     plugins::layer::WorldLayer,
+    resources::world::PlayerSpawn,
 };
 
 pub const PLAYER_CHARACTER_WALK_FPS: u8 = 10;
@@ -55,6 +56,7 @@ fn spawn_player_character_entity(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     mut texture_atlas_layouts: ResMut<Assets<TextureAtlasLayout>>,
+    player_spawn: Option<Res<PlayerSpawn>>,
 ) {
     info!("Spawning player character entity");
 
@@ -88,8 +90,9 @@ fn spawn_player_character_entity(
     // Display the 352x352 atlas tile at 64x64 without altering Transform scale
     player_character_sprite.custom_size = Some(Vec2::splat(64.0));
 
+    let spawn_pos = player_spawn.map_or(Vec2::ZERO, |spawn| spawn.world_position);
     let player_character_transform =
-        Transform::from_scale(Vec3::splat(1.0)).with_translation(Vec3::new(0.0, 0.0, 1.0));
+        Transform::from_scale(Vec3::splat(1.0)).with_translation(spawn_pos.extend(1.0));
 
     let pc_character_directional_bundle = DirectionalSpriteBundle::new(
         player_character_sprite,
