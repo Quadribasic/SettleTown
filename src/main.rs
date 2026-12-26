@@ -17,10 +17,17 @@ use plugins::{
     game_world_window::{
         SettleTownGameWorldWindowPlugin, DEFAULT_WINDOW_HEIGHT, DEFAULT_WINDOW_WIDTH,
     },
-    layer::{ComputeLayerTask, EdgeDirection, GroundLayerBuilder, GroundTileType, LayerStack},
+    layer::{
+        ComputeLayerTask, EdgeDirection, GeneratedWorld, GroundLayerBuilder, GroundTileType,
+        LayerStack,
+    },
     splash_screen::SettleTownLoadingSplashScreenPlugin,
 };
-use resources::{config::SettleTownConfig, world_gen::WorldGenParams};
+use resources::{
+    config::SettleTownConfig,
+    elevation::{ElevationMap, HeightMap},
+    world_gen::WorldGenParams,
+};
 use states::game_states::{GameState, LoadingState};
 
 #[derive(Parser, Debug)]
@@ -198,8 +205,11 @@ fn create_game_world(
     // Spawn new task on the AsyncComputeTaskPool; the task will be
     // executed in the background, and the Task future returned by
     // spawn() can be used to poll for the result
-    let task: Task<LayerStack> = thread_pool.spawn(async move {
+    let task: Task<GeneratedWorld> = thread_pool.spawn(async move {
         info!("Starting world creation with {:?}", params);
+
+        let height_map = HeightMap::generate(&params);
+        let elevation_map = ElevationMap::from_height_map(&height_map, &params);
 
         let (layer_width, layer_height) = params.dimensions();
         let mut rng = params.create_rng();
@@ -287,7 +297,11 @@ fn create_game_world(
         );
 
         info!("World creation complete");
-        layer_stack
+        GeneratedWorld {
+            layer_stack,
+            height_map,
+            elevation_map,
+        }
     });
 
     commands.insert_resource(ComputeLayerTask { task });
@@ -300,8 +314,10 @@ fn poll_layer_stack_task(
     mut compute_layer_task: ResMut<ComputeLayerTask>,
     mut next_state: ResMut<NextState<LoadingState>>,
 ) {
-    if let Some(layer_stack) = block_on(future::poll_once(&mut compute_layer_task.task)) {
-        commands.insert_resource(layer_stack);
+    if let Some(generated) = block_on(future::poll_once(&mut compute_layer_task.task)) {
+        commands.insert_resource(generated.layer_stack);
+        commands.insert_resource(generated.height_map);
+        commands.insert_resource(generated.elevation_map);
         next_state.set(LoadingState::ReticulatingSplines);
     }
 }

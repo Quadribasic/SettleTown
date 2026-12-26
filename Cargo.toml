@@ -26,6 +26,7 @@ cargo_metadata = "0.18"
 clap = { version = "4.5.1", features = ["derive"] }
 directories = "5.0"
 dyn-clone = "1.0.17"
+fastnoise-lite = "1.1.1"
 mapgen = "0.4"
 rand = "0.8.5"
 serde = { version="1.0.215", features=["derive"] }

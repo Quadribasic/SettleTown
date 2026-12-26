@@ -22,7 +22,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     entities::{schema::EntityDefinition, spawn_entity_from_definition, YSortOffset},
-    resources::{world::WorldCoordinates, world_gen::WorldGenParams},
+    resources::{
+        elevation::{ElevationMap, HeightMap},
+        world::WorldCoordinates,
+        world_gen::WorldGenParams,
+    },
 };
 
 pub const TILE_MAP_TILE_WIDTH: f32 = 32.0;
@@ -279,11 +283,19 @@ fn setup_rendering_of_layers(
     }
 }
 
-/// A resource that contains a task that will compute the necessary tiles for a layer
-/// within the world.
+/// Output of the background world generation task, containing the rendered layer stack,
+/// continuous heightmap, and discrete elevation grid.
+pub struct GeneratedWorld {
+    pub layer_stack: LayerStack,
+    pub height_map: HeightMap,
+    pub elevation_map: ElevationMap,
+}
+
+/// A resource that contains a task that will compute the necessary layers and elevation
+/// data within the world.
 #[derive(Resource)]
 pub struct ComputeLayerTask {
-    pub task: Task<LayerStack>,
+    pub task: Task<GeneratedWorld>,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -633,7 +645,11 @@ impl GroundLayerBuilder {
 
     /// Generate another set of base tiles, on top of the initial one, based on noise generation
     /// and a cellular automata model.
-    pub fn generate_variegated_base(&mut self, tile_type: GroundTileType, rng: &mut StdRng) -> Self {
+    pub fn generate_variegated_base(
+        &mut self,
+        tile_type: GroundTileType,
+        rng: &mut StdRng,
+    ) -> Self {
         let map_size = self.ground_layer.get_size();
 
         let map = MapgenMapBuilder::new(map_size.0, map_size.1)
