@@ -216,16 +216,21 @@ fn sync_player_animation(
     };
     animation.should_run_animation = movement.is_moving;
 
-    let row = direction.to_row();
-    let first_index = row * SPRITE_FRAMES_PER_ROW;
-    let last_index = first_index + (SPRITE_FRAMES_PER_ROW - 1);
+    let row_start = direction.to_row() * SPRITE_FRAMES_PER_ROW;
+    let idle_index = row_start;
+    let first_walk_index = row_start + 1;
+    let last_walk_index = row_start + (SPRITE_FRAMES_PER_ROW - 1);
 
-    animation.first_sprite_index = first_index;
-    animation.last_sprite_index = last_index;
+    animation.idle_sprite_index = idle_index;
+    animation.first_sprite_index = first_walk_index;
+    animation.last_sprite_index = last_walk_index;
 
     if let Some(atlas) = &mut sprite.texture_atlas {
-        if !movement.is_moving || atlas.index < first_index || atlas.index > last_index {
-            atlas.index = first_index;
+        if !movement.is_moving {
+            atlas.index = idle_index;
+        } else if atlas.index < first_walk_index || atlas.index > last_walk_index {
+            // Immediately step out of idle (or a previous direction's row) into frame 1
+            atlas.index = first_walk_index;
         }
     }
 
@@ -497,11 +502,16 @@ mod tests {
         world.run_system_once(sync_player_animation).unwrap();
 
         let anim = world.get::<AnimationConfig>(player).unwrap();
-        let expected_first = Direction::East.to_row() * SPRITE_FRAMES_PER_ROW;
-        let expected_last = expected_first + (SPRITE_FRAMES_PER_ROW - 1);
 
         assert_eq!(anim.fps, PLAYER_CHARACTER_RUN_FPS);
         assert!(anim.should_run_animation);
+
+        let row_start = Direction::East.to_row() * SPRITE_FRAMES_PER_ROW;
+        let expected_idle = row_start;
+        let expected_first = row_start + 1;
+        let expected_last = row_start + (SPRITE_FRAMES_PER_ROW - 1);
+
+        assert_eq!(anim.idle_sprite_index, expected_idle);
         assert_eq!(anim.first_sprite_index, expected_first);
         assert_eq!(anim.last_sprite_index, expected_last);
 
@@ -516,7 +526,7 @@ mod tests {
     }
 
     #[test]
-    fn sync_player_animation_preserves_in_range_atlas_index_and_stops_when_idle() {
+    fn sync_player_animation_snaps_to_idle_frame_when_stopped() {
         let mut world = World::new();
         world.insert_resource(PlayerMovementFrame {
             is_moving: false,
@@ -525,14 +535,14 @@ mod tests {
         });
 
         let player = spawn_test_player(&mut world, Vec3::ZERO, Direction::West);
-        let in_range_index = Direction::West.to_row() * SPRITE_FRAMES_PER_ROW + 4;
+        let expected_idle = Direction::West.to_row() * SPRITE_FRAMES_PER_ROW;
         world
             .get_mut::<Sprite>(player)
             .unwrap()
             .texture_atlas
             .as_mut()
             .unwrap()
-            .index = in_range_index;
+            .index = expected_idle + 4;
 
         world.run_system_once(sync_player_animation).unwrap();
 
@@ -547,6 +557,6 @@ mod tests {
             .as_ref()
             .unwrap()
             .index;
-        assert_eq!(atlas_index, in_range_index);
+        assert_eq!(atlas_index, expected_idle);
     }
 }

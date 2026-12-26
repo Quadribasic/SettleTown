@@ -48,7 +48,7 @@ pub fn execute_animations_indefinite(
                 }
             }
         } else if let Some(atlas) = &mut sprite.texture_atlas {
-            atlas.index = config.first_sprite_index;
+            atlas.index = config.idle_sprite_index;
         }
     }
 }

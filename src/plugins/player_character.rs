@@ -69,20 +69,22 @@ fn spawn_player_character_entity(
     let texture_atlas_layout = texture_atlas_layouts.add(layout);
 
     let player_char_facing = Direction::default();
-    let row = player_char_facing.to_row();
-    let first_index = row * SPRITE_FRAMES_PER_ROW;
-    let last_index = first_index + (SPRITE_FRAMES_PER_ROW - 1);
-
-    // 8 frames per walkcycle animation (indices 0..=7, 8..=15, 16..=23, 24..=31)
-    let pc_animation = AnimationConfig::new(first_index, last_index, PLAYER_CHARACTER_WALK_FPS);
+    let row_start = player_char_facing.to_row() * SPRITE_FRAMES_PER_ROW;
+    let pc_animation = AnimationConfig::new(
+        row_start + 1,
+        row_start + (SPRITE_FRAMES_PER_ROW - 1),
+        PLAYER_CHARACTER_WALK_FPS,
+    )
+    .with_idle(row_start);
 
     let mut player_character_sprite = Sprite::from_atlas_image(
         walkcycle_image,
         TextureAtlas {
             layout: texture_atlas_layout.clone(),
-            index: pc_animation.first_sprite_index,
+            index: pc_animation.idle_sprite_index,
         },
     );
+
     // Display the 352x352 atlas tile at 64x64 without altering Transform scale
     player_character_sprite.custom_size = Some(Vec2::splat(64.0));
 
