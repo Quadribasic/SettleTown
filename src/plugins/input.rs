@@ -1,12 +1,17 @@
 use bevy::prelude::*;
 
 use super::{
-    animation::{execute_animations_indefinite, AnimationConfig, SPRITE_FRAMES_PER_ROW},
+    animation::execute_animations_indefinite,
     camera::{CameraSetupEvent, OverheadMapCamera, ViewportWorldSize},
     player_character::{PlayerCharacter, PLAYER_CHARACTER_RUN_FPS, PLAYER_CHARACTER_WALK_FPS},
 };
 use crate::{
-    components::sprites::Direction, entities::Collider, plugins::layer::WorldLayer,
+    components::{
+        animation::AnimationConfig,
+        sprites::{Direction, SPRITE_FRAMES_PER_ROW},
+    },
+    entities::Collider,
+    plugins::layer::WorldLayer,
     resources::world::WorldCoordinates,
 };
 
@@ -219,9 +224,13 @@ fn sync_player_animation(
     animation.last_sprite_index = last_index;
 
     if let Some(atlas) = &mut sprite.texture_atlas {
-        if atlas.index < first_index || atlas.index > last_index {
+        if !movement.is_moving || atlas.index < first_index || atlas.index > last_index {
             atlas.index = first_index;
         }
+    }
+
+    if !movement.is_moving {
+        animation.frame_timer = AnimationConfig::timer_from_fps(animation.fps);
     }
 }
 

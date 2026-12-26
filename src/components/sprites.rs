@@ -5,6 +5,8 @@ use bevy::{
     transform::components::GlobalTransform,
 };
 
+pub const SPRITE_FRAMES_PER_ROW: usize = 8;
+
 #[derive(Clone, Component, Debug, Default, PartialEq, Eq)]
 pub enum Direction {
     North = 0,

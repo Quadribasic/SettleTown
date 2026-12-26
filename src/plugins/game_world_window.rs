@@ -62,7 +62,7 @@ impl<S: States> Plugin for SettleTownGameWorldWindowPlugin<S> {
             enabled_state: GameState::InGameWorld,
         });
         app.add_plugins(SettleTownSpriteAnimatorPlugin {
-            _enabled_state: GameState::InGameWorld,
+            enabled_state: GameState::InGameWorld,
         });
         // The world inspector plugin allows us to take a look at the world
         // so we can see bounding boxes, etc.

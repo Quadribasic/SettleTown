@@ -13,9 +13,12 @@ use bevy::{
 use bevy_state::state::States;
 
 use crate::{
-    components::sprites::{Direction, DirectionalSprite, DirectionalSpriteBundle},
+    components::{
+        animation::AnimationConfig,
+        sprites::{Direction, DirectionalSprite, DirectionalSpriteBundle, SPRITE_FRAMES_PER_ROW},
+    },
     entities::{Collider, YSortOffset},
-    plugins::{animation::AnimationConfig, layer::WorldLayer},
+    plugins::layer::WorldLayer,
 };
 
 pub const PLAYER_CHARACTER_WALK_FPS: u8 = 10;
@@ -67,8 +70,8 @@ fn spawn_player_character_entity(
 
     let player_char_facing = Direction::default();
     let row = player_char_facing.to_row();
-    let first_index = row * crate::plugins::animation::SPRITE_FRAMES_PER_ROW;
-    let last_index = first_index + (crate::plugins::animation::SPRITE_FRAMES_PER_ROW - 1);
+    let first_index = row * SPRITE_FRAMES_PER_ROW;
+    let last_index = first_index + (SPRITE_FRAMES_PER_ROW - 1);
 
     // 8 frames per walkcycle animation (indices 0..=7, 8..=15, 16..=23, 24..=31)
     let pc_animation = AnimationConfig::new(first_index, last_index, PLAYER_CHARACTER_WALK_FPS);
