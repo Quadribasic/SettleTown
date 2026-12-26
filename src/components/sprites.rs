@@ -5,7 +5,7 @@ use bevy::{
     transform::components::GlobalTransform,
 };
 
-#[derive(Clone, Component, Debug, Default)]
+#[derive(Clone, Component, Debug, Default, PartialEq, Eq)]
 pub enum Direction {
     North = 0,
     West = 1,

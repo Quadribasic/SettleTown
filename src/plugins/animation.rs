@@ -19,6 +19,8 @@ use crate::{
 };
 
 pub const SPRITE_FRAMES_PER_ROW: usize = 8;
+
+#[allow(dead_code)]
 pub const PLAYER_MOVEMENT_SPEED: f32 = 0.9;
 
 // XXX_jwir3: We should probably externalize this, as it's not going to be limited to _only_ the

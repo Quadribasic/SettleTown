@@ -1,51 +1,145 @@
 use bevy::prelude::*;
 
 use super::{
-    animation::{
-        execute_animations_indefinite, AnimationConfig, PLAYER_MOVEMENT_SPEED,
-        SPRITE_FRAMES_PER_ROW,
-    },
+    animation::{execute_animations_indefinite, AnimationConfig, SPRITE_FRAMES_PER_ROW},
     camera::{CameraSetupEvent, OverheadMapCamera, ViewportWorldSize},
     player_character::{PlayerCharacter, PLAYER_CHARACTER_RUN_FPS, PLAYER_CHARACTER_WALK_FPS},
 };
-
 use crate::{
     components::sprites::Direction, entities::Collider, plugins::layer::WorldLayer,
     resources::world::WorldCoordinates,
 };
 
-// /// A query for assets that apparel pieces for a character. These have a direction and a
-// /// texture atlas from which the sprites are retrieved. They are children of the character asset.
-// type ApparelQuery<'a> = (&'a Parent, &'a mut Direction, &'a mut TextureAtlas);
+const PLAYER_MOVEMENT_SPEED: f32 = 1.0;
+const SHIFT_SPEED_MULTIPLIER: f32 = 10.0;
 
-/// A query for assets that are cameras in the scene. This returns THE COMPONENTS we want
-/// to manipulate, in this case on the Camera entity.
+/// Components fetched for the active scene camera.
 type CameraQuery<'a> = (&'a mut Camera, &'a mut Transform, &'a GlobalTransform);
 
-/// A filter for cameras that are the overhead map camera, but not the player character.
-/// Filters are like the WHERE clause of a SQL query. They filter out entities that don't match the
-/// criteria. It tells us WHICH entities we want to manipulate, in this case, the camera Entity.
+/// Restricts `CameraQuery` to the overhead map camera and proves disjointness from `PlayerCharacter`.
 type CameraFilter = (With<OverheadMapCamera>, Without<PlayerCharacter>);
 
-/// A query for assets that are colliders in the scene. This returns the components we want to
-/// manipulate, in this case on the Collider entity.
+/// Read-only transform, collider, and layer data for world obstacles.
 type WorldColliderQuery<'a> = (&'a Transform, &'a Collider, &'a WorldLayer);
 
-/// A filter for colliders that are not the player character and not the overhead map camera.
-type WorldColliderFilter = (Without<PlayerCharacter>, Without<OverheadMapCamera>);
+/// Excludes the player from `WorldColliderQuery` so it remains disjoint from the player's mutable `Transform`.
+type WorldColliderFilter = Without<PlayerCharacter>;
 
-/// Components fetched for the player character to update facing, movement, sprite atlas, animation,
-/// and collision checks.
-type PlayerQuery<'a> = (
-    &'a mut Direction,
-    &'a mut Transform,
-    &'a mut Sprite,
-    &'a mut AnimationConfig,
-    &'a Collider,
-    &'a WorldLayer,
-);
+/// Tracks whether the input pipeline is active. Enabled upon receiving `CameraSetupEvent`.
+#[derive(Resource, Default, PartialEq)]
+pub struct InputSystemState {
+    pub is_active: bool,
+}
 
-/// Returns `true` if placing `player_collider` at `candidate_pos` overlaps any solid collider.
+/// Per-frame movement intent and resolved displacement shared across the input pipeline.
+#[derive(Resource, Default, Debug)]
+struct PlayerMovementFrame {
+    delta: Vec2,
+    is_moving: bool,
+    is_running: bool,
+    previous_position: Vec3,
+    resolved_displacement: Vec2,
+}
+
+pub struct SettleTownInputPlugin<S: States> {
+    pub enabled_state: S,
+}
+
+impl<S: States> Plugin for SettleTownInputPlugin<S> {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<InputSystemState>()
+            .init_resource::<PlayerMovementFrame>()
+            .add_systems(Update, setup_input_system)
+            .add_systems(
+                Update,
+                (
+                    handle_exit_input,
+                    read_movement_intent,
+                    apply_player_movement,
+                    sync_player_animation,
+                    camera_follow_player,
+                )
+                    .chain()
+                    .before(execute_animations_indefinite)
+                    .run_if(in_state(self.enabled_state.clone()))
+                    .run_if(resource_exists_and_equals(InputSystemState {
+                        is_active: true,
+                    })),
+            );
+    }
+}
+
+/// Enables the input pipeline once `CameraSetupEvent` is received.
+fn setup_input_system(
+    mut input_state: ResMut<InputSystemState>,
+    mut camera_setup_events: EventReader<CameraSetupEvent>,
+) {
+    for _ in camera_setup_events.read() {
+        input_state.is_active = true;
+    }
+}
+
+/// Exits the application when `Q` is pressed.
+fn handle_exit_input(keyboard_input: Res<ButtonInput<KeyCode>>) {
+    if keyboard_input.pressed(KeyCode::KeyQ) {
+        std::process::exit(0);
+    }
+}
+
+/// Reads movement/run keys, updates player facing `Direction`, and records per-frame intent.
+fn read_movement_intent(
+    keyboard_input: Res<ButtonInput<KeyCode>>,
+    mut direction: Single<&mut Direction, With<PlayerCharacter>>,
+    mut movement: ResMut<PlayerMovementFrame>,
+) {
+    let is_running = keyboard_input.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+    let multiplier = if is_running {
+        SHIFT_SPEED_MULTIPLIER
+    } else {
+        1.0
+    };
+    let step = multiplier * PLAYER_MOVEMENT_SPEED;
+
+    let mut delta = Vec2::ZERO;
+
+    if keyboard_input.any_pressed([KeyCode::ArrowRight, KeyCode::KeyD]) {
+        **direction = Direction::East;
+        delta.x += step;
+    } else if keyboard_input.any_pressed([KeyCode::ArrowLeft, KeyCode::KeyA]) {
+        **direction = Direction::West;
+        delta.x -= step;
+    }
+
+    if keyboard_input.any_pressed([KeyCode::ArrowUp, KeyCode::KeyW]) {
+        **direction = Direction::North;
+        delta.y += step;
+    } else if keyboard_input.any_pressed([KeyCode::ArrowDown, KeyCode::KeyS]) {
+        **direction = Direction::South;
+        delta.y -= step;
+    }
+
+    let is_moving = keyboard_input.any_pressed([
+        KeyCode::ArrowRight,
+        KeyCode::ArrowLeft,
+        KeyCode::ArrowUp,
+        KeyCode::ArrowDown,
+        KeyCode::KeyW,
+        KeyCode::KeyA,
+        KeyCode::KeyS,
+        KeyCode::KeyD,
+    ]);
+
+    *movement = PlayerMovementFrame {
+        delta,
+        is_moving,
+        is_running,
+        previous_position: Vec3::ZERO,
+        resolved_displacement: Vec2::ZERO,
+    };
+}
+
+/// Returns `true` if placing `player_collider` at `candidate_pos` overlaps any solid collider
+/// on the same `WorldLayer`.
 fn collides_with_solid(
     candidate_pos: Vec2,
     player_collider: &Collider,
@@ -59,81 +153,21 @@ fn collides_with_solid(
     })
 }
 
-/// A resource that tracks whether or not the input system is active. When we receive a
-/// `CameraSetupEvent`, we'll set this to `true`, which will enable the keyboard input
-/// system.
-#[derive(Resource, Default, PartialEq)]
-pub struct InputSystemState {
-    pub is_active: bool,
-}
-
-// XXX_jwir3: This should be broken out into several systems. The function is too long and
-// complex.
-fn keyboard_input_system(
-    keyboard_input: Res<ButtonInput<KeyCode>>,
-    mut camera: Single<CameraQuery, CameraFilter>,
-    player_char: Single<PlayerQuery, With<PlayerCharacter>>,
+/// Applies movement intent to the player `Transform`, clamping to world bounds and
+/// resolving X/Y axes separately against solid colliders on the same `WorldLayer`.
+fn apply_player_movement(
+    player: Single<(&mut Transform, &Collider, &WorldLayer), With<PlayerCharacter>>,
     colliders: Query<WorldColliderQuery, WorldColliderFilter>,
     world_coords: Res<WorldCoordinates>,
-    viewport_size: Res<ViewportWorldSize>,
+    mut movement: ResMut<PlayerMovementFrame>,
 ) {
-    if keyboard_input.pressed(KeyCode::KeyQ) {
-        std::process::exit(0);
-    }
+    let (mut transform, player_collider, player_layer) = player.into_inner();
+    let original_pos = transform.translation;
+    let mut resolved = original_pos;
 
-    let (mut direction, mut transform, mut sprite, mut animation, player_collider, player_layer) =
-        player_char.into_inner();
-
-    let mut shift_multiplier = 1.0;
-
-    // If SHIFT is held, increase movement speed and animation rate.
-    if keyboard_input.pressed(KeyCode::ShiftLeft) || keyboard_input.pressed(KeyCode::ShiftRight) {
-        shift_multiplier = 10.0;
-        animation.fps = PLAYER_CHARACTER_RUN_FPS;
-    } else {
-        animation.fps = PLAYER_CHARACTER_WALK_FPS;
-    }
-
-    let player_char_original_pos = transform.translation;
-    let step = shift_multiplier * PLAYER_MOVEMENT_SPEED;
-
-    let mut delta_x = 0.0;
-    let mut delta_y = 0.0;
-
-    if [KeyCode::ArrowRight, KeyCode::KeyD]
-        .iter()
-        .any(|&key| keyboard_input.pressed(key))
-    {
-        *direction = Direction::East;
-        delta_x += step;
-    } else if [KeyCode::ArrowLeft, KeyCode::KeyA]
-        .iter()
-        .any(|&key| keyboard_input.pressed(key))
-    {
-        *direction = Direction::West;
-        delta_x -= step;
-    }
-
-    if [KeyCode::ArrowUp, KeyCode::KeyW]
-        .iter()
-        .any(|&key| keyboard_input.pressed(key))
-    {
-        *direction = Direction::North;
-        delta_y += step;
-    } else if [KeyCode::ArrowDown, KeyCode::KeyS]
-        .iter()
-        .any(|&key| keyboard_input.pressed(key))
-    {
-        *direction = Direction::South;
-        delta_y -= step;
-    }
-
-    // Resolve X and Y axes separately so diagonal movement slides smoothly along colliders.
-    let mut resolved = player_char_original_pos;
-
-    if delta_x != 0.0 {
-        let candidate_x =
-            (resolved.x + delta_x).clamp(world_coords.get_min_x(), world_coords.get_max_x());
+    if movement.delta.x != 0.0 {
+        let candidate_x = (resolved.x + movement.delta.x)
+            .clamp(world_coords.get_min_x(), world_coords.get_max_x());
         if !collides_with_solid(
             Vec2::new(candidate_x, resolved.y),
             player_collider,
@@ -144,9 +178,9 @@ fn keyboard_input_system(
         }
     }
 
-    if delta_y != 0.0 {
-        let candidate_y =
-            (resolved.y + delta_y).clamp(world_coords.get_min_y(), world_coords.get_max_y());
+    if movement.delta.y != 0.0 {
+        let candidate_y = (resolved.y + movement.delta.y)
+            .clamp(world_coords.get_min_y(), world_coords.get_max_y());
         if !collides_with_solid(
             Vec2::new(resolved.x, candidate_y),
             player_collider,
@@ -158,23 +192,25 @@ fn keyboard_input_system(
     }
 
     transform.translation = resolved;
+    movement.previous_position = original_pos;
+    movement.resolved_displacement =
+        Vec2::new(resolved.x - original_pos.x, resolved.y - original_pos.y);
+}
 
-    let is_moving = [
-        KeyCode::ArrowRight,
-        KeyCode::ArrowLeft,
-        KeyCode::ArrowUp,
-        KeyCode::ArrowDown,
-        KeyCode::KeyW,
-        KeyCode::KeyA,
-        KeyCode::KeyS,
-        KeyCode::KeyD,
-    ]
-    .iter()
-    .any(|key| keyboard_input.pressed(*key));
+/// Syncs `AnimationConfig` speed, active state, and directional atlas row bounds.
+fn sync_player_animation(
+    player: Single<(&Direction, &mut Sprite, &mut AnimationConfig), With<PlayerCharacter>>,
+    movement: Res<PlayerMovementFrame>,
+) {
+    let (direction, mut sprite, mut animation) = player.into_inner();
 
-    animation.should_run_animation = is_moving;
+    animation.fps = if movement.is_running {
+        PLAYER_CHARACTER_RUN_FPS
+    } else {
+        PLAYER_CHARACTER_WALK_FPS
+    };
+    animation.should_run_animation = movement.is_moving;
 
-    // Update animation bounds for the current facing direction.
     let row = direction.to_row();
     let first_index = row * SPRITE_FRAMES_PER_ROW;
     let last_index = first_index + (SPRITE_FRAMES_PER_ROW - 1);
@@ -187,27 +223,35 @@ fn keyboard_input_system(
             atlas.index = first_index;
         }
     }
+}
 
-    // Derive camera movement from actual resolved displacement so the camera stops when blocked.
-    let mut horizontal_camera_movement = resolved.x - player_char_original_pos.x;
-    let mut vertical_camera_movement = resolved.y - player_char_original_pos.y;
+/// Follows the player's actual resolved displacement while clamping to world bounds
+/// and ignoring movement back toward the viewport center.
+fn camera_follow_player(
+    mut camera: Single<CameraQuery, CameraFilter>,
+    player_transform: Single<&Transform, With<PlayerCharacter>>,
+    movement: Res<PlayerMovementFrame>,
+    world_coords: Res<WorldCoordinates>,
+    viewport_size: Res<ViewportWorldSize>,
+) {
+    let mut horizontal_camera_movement = movement.resolved_displacement.x;
+    let mut vertical_camera_movement = movement.resolved_displacement.y;
 
     let viewport_half_width = viewport_size.width / 2.0;
     let viewport_half_height = viewport_size.height / 2.0;
 
-    let viewport_center_world = camera
-        .0
-        .ndc_to_world(camera.2, Vec3::new(0.0, 0.0, 0.0))
-        .unwrap();
+    let Some(viewport_center_world) = camera.0.ndc_to_world(camera.2, Vec3::ZERO) else {
+        return;
+    };
 
-    let distance_to_center_before_move = (player_char_original_pos - viewport_center_world).abs();
-    let distance_to_center_after_move = (transform.translation - viewport_center_world).abs();
+    let distance_before = (movement.previous_position - viewport_center_world).abs();
+    let distance_after = (player_transform.translation - viewport_center_world).abs();
 
-    if distance_to_center_before_move.x > distance_to_center_after_move.x {
+    if distance_before.x > distance_after.x {
         horizontal_camera_movement = 0.0;
     }
 
-    if distance_to_center_before_move.y > distance_to_center_after_move.y {
+    if distance_before.y > distance_after.y {
         vertical_camera_movement = 0.0;
     }
 
@@ -224,80 +268,276 @@ fn keyboard_input_system(
     );
 }
 
-pub struct SettleTownInputPlugin<S: States> {
-    pub enabled_state: S,
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::ecs::system::RunSystemOnce;
 
-/// A system that looks for the `CameraSetupEvent` and sets the `InputSystemState` to `true`
-/// when it is received.
-fn setup_input_system(
-    mut input_state: ResMut<InputSystemState>,
-    mut camera_setup_events: EventReader<CameraSetupEvent>,
-) {
-    for _ in camera_setup_events.read() {
-        input_state.is_active = true;
+    fn spawn_test_player(world: &mut World, pos: Vec3, direction: Direction) -> Entity {
+        let row = direction.to_row();
+        let first = row * SPRITE_FRAMES_PER_ROW;
+        let last = first + (SPRITE_FRAMES_PER_ROW - 1);
+
+        let sprite = Sprite {
+            texture_atlas: Some(TextureAtlas {
+                layout: Handle::default(),
+                index: first,
+            }),
+            ..default()
+        };
+
+        world
+            .spawn((
+                PlayerCharacter,
+                direction,
+                Transform::from_translation(pos),
+                sprite,
+                AnimationConfig::new(first, last, PLAYER_CHARACTER_WALK_FPS),
+                Collider {
+                    offset: Vec2::ZERO,
+                    size: Vec2::splat(20.0),
+                    solid: true,
+                },
+                WorldLayer::Entity,
+            ))
+            .id()
+    }
+
+    // --- read_movement_intent ---
+
+    #[test]
+    fn read_movement_intent_walks_east_on_key_d() {
+        let mut world = World::new();
+        let mut input = ButtonInput::<KeyCode>::default();
+        input.press(KeyCode::KeyD);
+        world.insert_resource(input);
+        world.init_resource::<PlayerMovementFrame>();
+
+        let player = spawn_test_player(&mut world, Vec3::ZERO, Direction::South);
+
+        world.run_system_once(read_movement_intent).unwrap();
+
+        let frame = world.resource::<PlayerMovementFrame>();
+        assert_eq!(frame.delta, Vec2::new(PLAYER_MOVEMENT_SPEED, 0.0));
+        assert!(frame.is_moving);
+        assert!(!frame.is_running);
+        assert_eq!(*world.get::<Direction>(player).unwrap(), Direction::East);
+    }
+
+    #[test]
+    fn read_movement_intent_runs_north_with_shift() {
+        let mut world = World::new();
+        let mut input = ButtonInput::<KeyCode>::default();
+        input.press(KeyCode::ShiftLeft);
+        input.press(KeyCode::KeyW);
+        world.insert_resource(input);
+        world.init_resource::<PlayerMovementFrame>();
+
+        let player = spawn_test_player(&mut world, Vec3::ZERO, Direction::South);
+
+        world.run_system_once(read_movement_intent).unwrap();
+
+        let frame = world.resource::<PlayerMovementFrame>();
+        assert_eq!(
+            frame.delta,
+            Vec2::new(0.0, PLAYER_MOVEMENT_SPEED * SHIFT_SPEED_MULTIPLIER)
+        );
+        assert!(frame.is_moving);
+        assert!(frame.is_running);
+        assert_eq!(*world.get::<Direction>(player).unwrap(), Direction::North);
+    }
+
+    #[test]
+    fn read_movement_intent_clears_when_no_keys_pressed() {
+        let mut world = World::new();
+        world.insert_resource(ButtonInput::<KeyCode>::default());
+        world.insert_resource(PlayerMovementFrame {
+            delta: Vec2::new(5.0, 5.0),
+            is_moving: true,
+            is_running: true,
+            previous_position: Vec3::ONE,
+            resolved_displacement: Vec2::ONE,
+        });
+
+        spawn_test_player(&mut world, Vec3::ZERO, Direction::South);
+
+        world.run_system_once(read_movement_intent).unwrap();
+
+        let frame = world.resource::<PlayerMovementFrame>();
+        assert_eq!(frame.delta, Vec2::ZERO);
+        assert!(!frame.is_moving);
+        assert!(!frame.is_running);
+    }
+
+    // --- apply_player_movement ---
+
+    #[test]
+    fn apply_player_movement_blocks_solid_same_layer_and_slides_on_free_axis() {
+        let mut world = World::new();
+        world.insert_resource(WorldCoordinates::new(20.0, 20.0, 10, 10));
+        world.insert_resource(PlayerMovementFrame {
+            delta: Vec2::new(5.0, 5.0),
+            is_moving: true,
+            ..default()
+        });
+
+        let player = spawn_test_player(&mut world, Vec3::ZERO, Direction::East);
+
+        // Solid obstacle directly to the right (x = 22, half-width 10 => min_x = 12;
+        // player at x = 5 with half-width 10 => max_x = 15 -> overlaps on X, clear on Y).
+        world.spawn((
+            Transform::from_translation(Vec3::new(22.0, 0.0, 0.0)),
+            Collider {
+                offset: Vec2::ZERO,
+                size: Vec2::splat(20.0),
+                solid: true,
+            },
+            WorldLayer::Entity,
+        ));
+
+        world.run_system_once(apply_player_movement).unwrap();
+
+        let pos = world.get::<Transform>(player).unwrap().translation;
+        assert_eq!(pos, Vec3::new(0.0, 5.0, 0.0));
+
+        let frame = world.resource::<PlayerMovementFrame>();
+        assert_eq!(frame.previous_position, Vec3::ZERO);
+        assert_eq!(frame.resolved_displacement, Vec2::new(0.0, 5.0));
+    }
+
+    #[test]
+    fn apply_player_movement_ignores_non_solid_and_other_layer_colliders() {
+        let mut world = World::new();
+        world.insert_resource(WorldCoordinates::new(20.0, 20.0, 10, 10));
+        world.insert_resource(PlayerMovementFrame {
+            delta: Vec2::new(5.0, 0.0),
+            is_moving: true,
+            ..default()
+        });
+
+        let player = spawn_test_player(&mut world, Vec3::ZERO, Direction::East);
+
+        // Non-solid trigger on same layer
+        world.spawn((
+            Transform::from_translation(Vec3::new(10.0, 0.0, 0.0)),
+            Collider {
+                offset: Vec2::ZERO,
+                size: Vec2::splat(20.0),
+                solid: false,
+            },
+            WorldLayer::Entity,
+        ));
+
+        // Solid collider on a different layer
+        world.spawn((
+            Transform::from_translation(Vec3::new(10.0, 0.0, 0.0)),
+            Collider {
+                offset: Vec2::ZERO,
+                size: Vec2::splat(20.0),
+                solid: true,
+            },
+            WorldLayer::Ground,
+        ));
+
+        world.run_system_once(apply_player_movement).unwrap();
+
+        let pos = world.get::<Transform>(player).unwrap().translation;
+        assert_eq!(pos, Vec3::new(5.0, 0.0, 0.0));
+    }
+
+    #[test]
+    fn apply_player_movement_clamps_to_world_bounds() {
+        let mut world = World::new();
+        world.insert_resource(WorldCoordinates::new(20.0, 20.0, 1, 1));
+        world.insert_resource(PlayerMovementFrame {
+            delta: Vec2::new(25.0, -25.0),
+            is_moving: true,
+            ..default()
+        });
+
+        let player = spawn_test_player(&mut world, Vec3::ZERO, Direction::East);
+
+        world.run_system_once(apply_player_movement).unwrap();
+
+        let pos = world.get::<Transform>(player).unwrap().translation;
+        assert_eq!(pos, Vec3::new(10.0, -10.0, 0.0));
+    }
+
+    // --- sync_player_animation ---
+
+    #[test]
+    fn sync_player_animation_updates_fps_row_bounds_and_resets_out_of_range_atlas_index() {
+        let mut world = World::new();
+        world.insert_resource(PlayerMovementFrame {
+            is_moving: true,
+            is_running: true,
+            ..default()
+        });
+
+        // Start facing East, but with an atlas index belonging to another row
+        let player = spawn_test_player(&mut world, Vec3::ZERO, Direction::East);
+        let stale_index = Direction::South.to_row() * SPRITE_FRAMES_PER_ROW + 3;
+        world
+            .get_mut::<Sprite>(player)
+            .unwrap()
+            .texture_atlas
+            .as_mut()
+            .unwrap()
+            .index = stale_index;
+
+        world.run_system_once(sync_player_animation).unwrap();
+
+        let anim = world.get::<AnimationConfig>(player).unwrap();
+        let expected_first = Direction::East.to_row() * SPRITE_FRAMES_PER_ROW;
+        let expected_last = expected_first + (SPRITE_FRAMES_PER_ROW - 1);
+
+        assert_eq!(anim.fps, PLAYER_CHARACTER_RUN_FPS);
+        assert!(anim.should_run_animation);
+        assert_eq!(anim.first_sprite_index, expected_first);
+        assert_eq!(anim.last_sprite_index, expected_last);
+
+        let atlas_index = world
+            .get::<Sprite>(player)
+            .unwrap()
+            .texture_atlas
+            .as_ref()
+            .unwrap()
+            .index;
+        assert_eq!(atlas_index, expected_first);
+    }
+
+    #[test]
+    fn sync_player_animation_preserves_in_range_atlas_index_and_stops_when_idle() {
+        let mut world = World::new();
+        world.insert_resource(PlayerMovementFrame {
+            is_moving: false,
+            is_running: false,
+            ..default()
+        });
+
+        let player = spawn_test_player(&mut world, Vec3::ZERO, Direction::West);
+        let in_range_index = Direction::West.to_row() * SPRITE_FRAMES_PER_ROW + 4;
+        world
+            .get_mut::<Sprite>(player)
+            .unwrap()
+            .texture_atlas
+            .as_mut()
+            .unwrap()
+            .index = in_range_index;
+
+        world.run_system_once(sync_player_animation).unwrap();
+
+        let anim = world.get::<AnimationConfig>(player).unwrap();
+        assert_eq!(anim.fps, PLAYER_CHARACTER_WALK_FPS);
+        assert!(!anim.should_run_animation);
+
+        let atlas_index = world
+            .get::<Sprite>(player)
+            .unwrap()
+            .texture_atlas
+            .as_ref()
+            .unwrap()
+            .index;
+        assert_eq!(atlas_index, in_range_index);
     }
 }
-
-impl<S: States> Plugin for SettleTownInputPlugin<S> {
-    fn build(&self, app: &mut App) {
-        app.init_resource::<InputSystemState>()
-            .add_systems(Update, setup_input_system)
-            .add_systems(
-                Update,
-                keyboard_input_system
-                    .before(execute_animations_indefinite)
-                    .run_if(in_state(self.enabled_state.clone()))
-                    .run_if(resource_exists_and_equals(InputSystemState {
-                        is_active: true,
-                    })),
-            );
-    }
-}
-
-// fn enable_keyboard_input_system(
-//     &self,
-//     app: &mut App,
-//     mut camera_setup_event: EventReader<CameraSetupEvent>,
-// ) {
-//     app.add_systems(
-//         Update,
-//         keyboard_input_system
-//             .before(execute_animations_indefinite)
-//             .run_if(in_state(self.enabled_state.clone())),
-//     );
-// }
-
-// fn update_child_directions(
-//     parent_query: Query<&Direction, With<PlayerCharacter>>,
-//     mut child_query: Query<ApparelQuery, (With<Apparel>, Without<PlayerCharacter>)>,
-// ) {
-//     // XXX_jwir3: We'll need to make sure that we iterate through _all_ apparel once we have
-//     // multiple possible pieces.
-//     let player_char_direction = parent_query.single();
-//     let child = child_query.get_single_mut();
-//     if let Ok(mut child_val) = child {
-//         *child_val.1 = player_char_direction.clone();
-//         child_val.2.index = player_char_direction.clone() as usize;
-//     }
-//     // for mut child in child_query.iter_mut() {
-//     //     child.1 = player_char_direction.clone();
-//     //     child.2 = TextureAtlas {
-//     //         layout: child.2.layout,
-//     //         index: (*player_char_direction) as usize,
-//     //     };
-//     //     // child.2.index = (*player_char_direction) as usize;
-//     //     info!("Apparel facing direction is now: {:?}", child.1);
-//     // }
-
-//     // // get the properties of each squad
-//     // for (squad_dmg, children) in q_parent.iter() {
-//     //     // `children` is a collection of Entity IDs
-//     //     for &child in children.iter() {
-//     //         // get the health of each child unit
-//     //         let health = q_child.get(child);
-
-//     //         // do something
-//     //     }
-//     // }
-// }
