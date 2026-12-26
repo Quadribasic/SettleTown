@@ -4,7 +4,7 @@
   "display_name": "Wooden Fence Post",
   "entity_type": "static",
   "sprite": {
-    "path": "sprites/world/static/fence-post-1.png",
+    "path": "sprites/static/world/fence-post-1.png",
     "render_size": [48.0, 64.0],
     "y_sort_offset": -24.0
   },

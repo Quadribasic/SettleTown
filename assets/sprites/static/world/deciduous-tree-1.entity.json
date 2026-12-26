@@ -4,7 +4,7 @@
   "display_name": "Deciduous Tree 1",
   "entity_type": "static",
   "sprite": {
-    "path": "sprites/world/static/deciduous-tree-1.png",
+    "path": "sprites/static/world/deciduous-tree-1.png",
     "render_size": [
       256.0,
       256.0

@@ -62,7 +62,7 @@ fn spawn_player_character_entity(
     // let layout = TextureAtlasLayout::from_grid(UVec2::splat(352), 8, 4, None, None);
 
     let walkcycle_image: Handle<Image> = asset_server
-        .load("custom/sprites/people/badlands_bart_spritesheet_walkcycle_generated.png");
+        .load("sprites/animated/badlands_bart_spritesheet_walkcycle_generated.png");
 
     // 8 columns x 4 rows, 352x352 per tile (2816x1408 total image)
     let layout = TextureAtlasLayout::from_grid(UVec2::splat(352), 8, 4, None, None);

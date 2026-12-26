@@ -78,50 +78,50 @@ fn spawn_starter_entities(mut commands: Commands, asset_server: Res<AssetServer>
     let starter_placements: &[(&str, Vec2, WorldLayer)] = &[
         // Trees (test tall canopy Y-sorting + trunk blocking)
         (
-            "sprites/world/static/deciduous-tree-1.entity.json",
+            "sprites/static/world/deciduous-tree-1.entity.json",
             Vec2::new(160.0, 64.0),
             WorldLayer::Entity,
         ),
         (
-            "sprites/world/static/deciduous-tree-1.entity.json",
+            "sprites/static/world/deciduous-tree-1.entity.json",
             Vec2::new(-180.0, 120.0),
             WorldLayer::Entity,
         ),
         (
-            "sprites/world/static/pine-tree-1.entity.json",
+            "sprites/static/world/pine-tree-1.entity.json",
             Vec2::new(-140.0, -96.0),
             WorldLayer::Entity,
         ),
         // Boulder (test wide low obstacle + diagonal wall-sliding)
         (
-            "sprites/world/static/boulder-1.entity.json",
+            "sprites/static/world/boulder-1.entity.json",
             Vec2::new(112.0, -96.0),
             WorldLayer::Entity,
         ),
         // Row of fence posts (test tight repeated colliders + Y-sorting)
         (
-            "sprites/world/static/fence-post-1.entity.json",
+            "sprites/static/world/fence-post-1.entity.json",
             Vec2::new(-48.0, 144.0),
             WorldLayer::Entity,
         ),
         (
-            "sprites/world/static/fence-post-1.entity.json",
+            "sprites/static/world/fence-post-1.entity.json",
             Vec2::new(0.0, 144.0),
             WorldLayer::Entity,
         ),
         (
-            "sprites/world/static/fence-post-1.entity.json",
+            "sprites/static/world/fence-post-1.entity.json",
             Vec2::new(48.0, 144.0),
             WorldLayer::Entity,
         ),
         // Non-blocking ground decorations (collider: null, lower layer)
         (
-            "sprites/world/static/wildflower-patch-1.entity.json",
+            "sprites/static/world/wildflower-patch-1.entity.json",
             Vec2::new(64.0, -24.0),
             WorldLayer::GroundDecoration2,
         ),
         (
-            "sprites/world/static/wildflower-patch-1.entity.json",
+            "sprites/static/world/wildflower-patch-1.entity.json",
             Vec2::new(-72.0, 40.0),
             WorldLayer::GroundDecoration2,
         ),
@@ -229,7 +229,7 @@ fn setup_rendering_of_layers(
             y: height,
         };
 
-        let grass_texture = asset_server.load("ground.png");
+        let grass_texture = asset_server.load("tiles/ground.png");
 
         let mut tile_storage = TileStorage::empty(tilemap_size);
         let tilemap_entity = commands.spawn_empty().id();

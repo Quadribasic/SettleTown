@@ -121,12 +121,16 @@ impl SettleTownLoadingSplashScreenPlugin {
         commands.entity(window_entity).add_child(ui_camera_entity);
 
         // Load the texture and wait for it to be ready
-        let texture_handle = asset_server.load("custom/screens/SplashScreenSunset.png");
+        let texture_handle = asset_server.load("screens/SplashScreenSunset.png");
 
         let sprite_entity = commands
             .spawn((
                 Sprite {
                     image: texture_handle.clone(),
+                    custom_size: Some(Vec2::new(
+                        SPLASH_SCREEN_WINDOW_WIDTH,
+                        SPLASH_SCREEN_WINDOW_HEIGHT,
+                    )),
                     ..default()
                 },
                 SplashScreenSprite,
@@ -135,7 +139,7 @@ impl SettleTownLoadingSplashScreenPlugin {
         commands.entity(window_entity).add_child(sprite_entity);
 
         // Add a textmark at the center top of the splash screen
-        let textmark_handle: Handle<Image> = asset_server.load("custom/screens/Textmark.png");
+        let textmark_handle: Handle<Image> = asset_server.load("screens/Textmark.png");
 
         let textmark_entity = commands
             .spawn((
