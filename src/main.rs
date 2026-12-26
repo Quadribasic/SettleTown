@@ -20,7 +20,7 @@ use plugins::{
     layer::{ComputeLayerTask, EdgeDirection, GroundLayerBuilder, GroundTileType, LayerStack},
     splash_screen::SettleTownLoadingSplashScreenPlugin,
 };
-use resources::config::SettleTownConfig;
+use resources::{config::SettleTownConfig, world_gen::WorldGenParams};
 use states::game_states::{GameState, LoadingState};
 
 #[derive(Parser, Debug)]
@@ -90,6 +90,7 @@ fn main() {
 
     // Insert the configuration resource into the app
     app.insert_resource(configuration);
+    app.init_resource::<WorldGenParams>();
 
     // This just controls whether we want to exit after clobbering or initializing the configuration
     // file.
@@ -184,19 +185,24 @@ fn make_default_window_invisible(
     }
 }
 
-fn create_game_world(mut commands: Commands, mut next_state: ResMut<NextState<LoadingState>>) {
+fn create_game_world(
+    mut commands: Commands,
+    params: Res<WorldGenParams>,
+    mut next_state: ResMut<NextState<LoadingState>>,
+) {
     // Note that this needs to happen in a separate thread because it takes a long time and
     // we don't want to block the main thread.
     let thread_pool = AsyncComputeTaskPool::get();
+    let params = params.clone();
 
     // Spawn new task on the AsyncComputeTaskPool; the task will be
     // executed in the background, and the Task future returned by
     // spawn() can be used to poll for the result
     let task: Task<LayerStack> = thread_pool.spawn(async move {
-        info!("Starting world creation");
+        info!("Starting world creation with {:?}", params);
 
-        let layer_width: usize = 320;
-        let layer_height: usize = 320;
+        let (layer_width, layer_height) = params.dimensions();
+        let mut rng = params.create_rng();
 
         let mut layer_stack = LayerStack::new();
         layer_stack.add_layers(
@@ -226,7 +232,7 @@ fn create_game_world(mut commands: Commands, mut next_state: ResMut<NextState<Lo
                         (EdgeDirection::Left, GroundTileType::GrassEdgeLeft),
                     ],
                 )
-                .generate_variegated_base(GroundTileType::RockyDirt)
+                .generate_variegated_base(GroundTileType::RockyDirt, &mut rng)
                 // .decorate_edge_tiles_differing_from_base(
                 //     GroundTileType::Grass,
                 //     (
@@ -245,31 +251,37 @@ fn create_game_world(mut commands: Commands, mut next_state: ResMut<NextState<Lo
                     GroundTileType::Grass,
                     GroundTileType::GrassAlternate1,
                     0.033,
+                    &mut rng,
                 )
                 .add_alternative_for(
                     GroundTileType::Grass,
                     GroundTileType::GrassAlternate2,
                     0.033,
+                    &mut rng,
                 )
                 .add_alternative_for(
                     GroundTileType::Grass,
                     GroundTileType::GrassAlternate3,
                     0.033,
+                    &mut rng,
                 )
                 .add_alternative_for(
                     GroundTileType::RockyDirt,
                     GroundTileType::RockyDirtAlternate1,
                     0.033,
+                    &mut rng,
                 )
                 .add_alternative_for(
                     GroundTileType::RockyDirt,
                     GroundTileType::RockyDirtAlternate2,
                     0.033,
+                    &mut rng,
                 )
                 .add_alternative_for(
                     GroundTileType::RockyDirt,
                     GroundTileType::RockyDirtAlternate3,
                     0.033,
+                    &mut rng,
                 )
                 .build(),
         );

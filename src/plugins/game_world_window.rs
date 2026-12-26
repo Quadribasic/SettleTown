@@ -15,12 +15,6 @@ pub const DEFAULT_WINDOW_WIDTH: f32 = 1408.0;
 // The default height of the game world window, in device pixels.
 pub const DEFAULT_WINDOW_HEIGHT: f32 = 768.0;
 
-/// The default tile width for layers, in device pixels.
-const DEFAULT_LAYER_TILE_WIDTH: usize = 320;
-
-/// The default tile height for layers, in device pixels.
-const DEFAULT_LAYER_TILE_HEIGHT: usize = 320;
-
 /// An event that is emitted when the game world window is created.
 #[derive(Event)]
 pub struct GameWorldWindowCreated {
@@ -50,11 +44,7 @@ impl<S: States> Plugin for SettleTownGameWorldWindowPlugin<S> {
             height: self.window_height as f32,
             enabled_state: self.enabled_state.clone(),
         });
-        app.add_plugins(SettleTownLayerPlugin::new(
-            DEFAULT_LAYER_TILE_WIDTH,
-            DEFAULT_LAYER_TILE_HEIGHT,
-            self.enabled_state.clone(),
-        ));
+        app.add_plugins(SettleTownLayerPlugin::new(self.enabled_state.clone()));
         app.add_plugins(SettleTownPlayerCharacterPlugin {
             enabled_state: GameState::InGameWorld,
         });

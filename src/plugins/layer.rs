@@ -17,12 +17,12 @@ use bevy_ecs_tilemap::{
 };
 use bevy_state::state::{OnEnter, States};
 use mapgen::{DrunkardsWalk, MapBuilder as MapgenMapBuilder, TileType};
-use rand::{thread_rng, Rng};
+use rand::{rngs::StdRng, Rng};
 use serde::{Deserialize, Serialize};
 
 use crate::{
     entities::{schema::EntityDefinition, spawn_entity_from_definition, YSortOffset},
-    resources::world::WorldCoordinates,
+    resources::{world::WorldCoordinates, world_gen::WorldGenParams},
 };
 
 pub const TILE_MAP_TILE_WIDTH: f32 = 32.0;
@@ -167,36 +167,46 @@ fn y_sort_entities(mut query: Query<(&mut Transform, &YSortOffset, &WorldLayer)>
 }
 
 pub struct SettleTownLayerPlugin<S: States> {
-    layer_width: usize,
-    layer_height: usize,
     enabled_state: S,
 }
 
 impl<S: States> SettleTownLayerPlugin<S> {
-    pub fn new(width: usize, height: usize, enabled_state: S) -> Self {
-        Self {
-            layer_width: width,
-            layer_height: height,
-            enabled_state,
-        }
+    pub fn new(enabled_state: S) -> Self {
+        Self { enabled_state }
     }
 }
 
 impl<S: States> Plugin for SettleTownLayerPlugin<S> {
     fn build(&self, app: &mut bevy::prelude::App) {
-        app.add_systems(
-            OnEnter(self.enabled_state.clone()),
-            (setup_rendering_of_layers, spawn_starter_entities),
-        );
-        app.add_systems(Update, (hydrate_spawned_entities, y_sort_entities));
-        app.add_plugins(TilemapPlugin);
+        app.init_resource::<WorldGenParams>();
+        let (default_width, default_height) = WorldGenParams::default().dimensions();
         app.insert_resource(WorldCoordinates::new(
             TILE_MAP_TILE_WIDTH,
             TILE_MAP_TILE_HEIGHT,
-            self.layer_width,
-            self.layer_height,
+            default_width,
+            default_height,
         ));
+        app.add_systems(
+            OnEnter(self.enabled_state.clone()),
+            (
+                sync_world_coordinates,
+                setup_rendering_of_layers,
+                spawn_starter_entities,
+            ),
+        );
+        app.add_systems(Update, (hydrate_spawned_entities, y_sort_entities));
+        app.add_plugins(TilemapPlugin);
     }
+}
+
+fn sync_world_coordinates(mut commands: Commands, params: Res<WorldGenParams>) {
+    let (width, height) = params.dimensions();
+    commands.insert_resource(WorldCoordinates::new(
+        TILE_MAP_TILE_WIDTH,
+        TILE_MAP_TILE_HEIGHT,
+        width,
+        height,
+    ));
 }
 
 fn setup_rendering_of_layers(
@@ -288,7 +298,7 @@ pub enum EdgeDirection {
     OutsideTopLeft,
 }
 
-#[derive(Clone, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 pub enum GroundTileType {
     GrassEdgeInsideCornerTopLeft = 1,
     GrassEdgeOutsideTopLeft = 12,
@@ -449,9 +459,9 @@ impl GroundLayerBuilder {
         ground_type: GroundTileType,
         alternative_type: GroundTileType,
         percent: f64,
+        rng: &mut impl Rng,
     ) -> Self {
         let map_size = self.ground_layer.get_size();
-        let mut rng = thread_rng();
         for i in 0..map_size.0 {
             for j in 0..map_size.1 {
                 if let Some(tile_type_at_position) = self.ground_layer.get_tile_type_at(i, j) {
@@ -577,7 +587,7 @@ impl GroundLayerBuilder {
                 } else if direction == EdgeDirection::Left || direction == EdgeDirection::Right {
                     let mut x_value = 0;
                     if direction == EdgeDirection::Right {
-                        x_value = map_size.1 - 1
+                        x_value = map_size.0 - 1
                     }
 
                     for j in 0..map_size.1 {
@@ -623,7 +633,7 @@ impl GroundLayerBuilder {
 
     /// Generate another set of base tiles, on top of the initial one, based on noise generation
     /// and a cellular automata model.
-    pub fn generate_variegated_base(&mut self, tile_type: GroundTileType) -> Self {
+    pub fn generate_variegated_base(&mut self, tile_type: GroundTileType, rng: &mut StdRng) -> Self {
         let map_size = self.ground_layer.get_size();
 
         let map = MapgenMapBuilder::new(map_size.0, map_size.1)
@@ -637,7 +647,7 @@ impl GroundLayerBuilder {
             // .with(NoiseGenerator::new(0.665))
             // .with(CellularAutomata::new())
             // .with(AreaStartingPosition::new(XStart::CENTER, YStart::CENTER))
-            .build();
+            .build_with_rng(rng);
 
         for i in 0..map_size.0 {
             for j in 0..map_size.1 {
@@ -707,5 +717,73 @@ impl GroundLayerBuilder {
             self.ground_layer.clone(),
             self.ground_decoration_layer.clone(),
         ]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::resources::world_gen::WorldSize;
+    use bevy::{app::App, ecs::system::RunSystemOnce};
+
+    #[test]
+    fn ground_layer_builder_is_deterministic_for_same_world_gen_params() {
+        let params = WorldGenParams {
+            seed: 987654321,
+            world_size: WorldSize::Custom {
+                width: 48,
+                height: 32,
+            },
+            ..Default::default()
+        };
+
+        let build_layers = || {
+            let (w, h) = params.dimensions();
+            let mut rng = params.create_rng();
+            GroundLayerBuilder::new(w, h, GroundTileType::Grass)
+                .generate_variegated_base(GroundTileType::RockyDirt, &mut rng)
+                .add_alternative_for(
+                    GroundTileType::Grass,
+                    GroundTileType::GrassAlternate1,
+                    0.05,
+                    &mut rng,
+                )
+                .build()
+        };
+
+        let first = build_layers();
+        let second = build_layers();
+
+        assert_eq!(first[0].get_size(), (48, 32));
+        for x in 0..48 {
+            for y in 0..32 {
+                assert_eq!(
+                    first[0].get_tile_type_at(x, y),
+                    second[0].get_tile_type_at(x, y),
+                    "tile mismatch at ({x}, {y})"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn sync_world_coordinates_uses_world_gen_params_dimensions() {
+        let mut app = App::new();
+        app.insert_resource(WorldGenParams {
+            world_size: WorldSize::Small,
+            ..Default::default()
+        });
+
+        app.world_mut()
+            .run_system_once(sync_world_coordinates)
+            .expect("sync_world_coordinates runs");
+
+        let coords = app.world().resource::<WorldCoordinates>();
+        let expected_half_w = (160.0 * TILE_MAP_TILE_WIDTH) / 2.0;
+        let expected_half_h = (160.0 * TILE_MAP_TILE_HEIGHT) / 2.0;
+        assert_eq!(coords.get_min_x(), -expected_half_w);
+        assert_eq!(coords.get_max_x(), expected_half_w);
+        assert_eq!(coords.get_min_y(), -expected_half_h);
+        assert_eq!(coords.get_max_y(), expected_half_h);
     }
 }
