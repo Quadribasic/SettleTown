@@ -369,6 +369,15 @@ Players must manage critical survival needs:
 
 Failing to meet these needs can cause sickness, injury, or death.
 
+###### Starting Vehicles & Mounts
+Rather than every settler arriving in an identical Conestoga wagon, each character archetype begins with a **starting transport** suited to their background and playstyle, trading off cargo capacity, mobility, and early building flexibility:
+
+* **Conestoga Wagon (with Oxen):** High cargo capacity and a broad set of starter tools/supplies, but slow travel speed. Once a town is founded, the wagon can be locked in place as static storage or dismantled to salvage materials for the first shelter. *(Best suited for homesteaders and merchants such as EntrepreneurEllie or BadlandsBart.)*
+* **Horse & Saddlebags:** Minimal starting inventory and no salvageable wagon frame, forcing heavier reliance on scavenging, hunting, or taking resources by force—balanced by superior travel speed, rapid map exploration, and stronger combat/evasion traits. *(Best suited for lone riders and outlaws such as KillerKate, or lawmen like MarshalMilton.)*
+* **Light Cart / Pack Mule *(Optional Mid-Tier)*:** Moderate mobility and carrying capacity for specialized starts (such as DoctorDaniel carrying medical supplies or SawdustSadie hauling compact tools).
+
+Because not every archetype starts with a wagon, dismantling a vehicle is an **optional advantage** rather than a hard requirement for constructing the initial shelter.
+
 _(Note: Seasons with farming cycles and natural disasters are planned for a future expansion.)_
 
 ### Core Gameplay: Midgame Phase
@@ -464,6 +473,25 @@ Narrative Hooks:
 - Once the player officially establishes the town, the wagon becomes a fixed object and can no longer be moved.
 - Item/Inventory management are available here, and even after the town is founded, the player can use the wagon (now immovable) as a separate inventory.
 - Hunting and Fishing are available, provided the base skills are available to the player
+
+###### Exploration & Fog of War
+The world map begins completely unexplored and is revealed dynamically as the player and their settlers move through the frontier.
+
+**Visibility States:**
+* **Unexplored:** Completely blacked out on both the world view and map overlay.
+* **Explored (Fog of War):** Terrain and static landmarks remain visible in a dimmed/desaturated state, reflecting last-known information without showing live movement or dynamic changes.
+* **Actively Visible (Fog of War OFF):** Full-brightness, real-time visibility.
+
+**Shared Friendly Vision:**
+* Fog of War is automatically lifted within the sight region of the **player character** and **any friendly NPC** (e.g., town settlers, hired hands, deputies).
+* As a town grows and attracts residents, the settlement naturally remains free of Fog of War through the combined presence of its inhabitants—while the surrounding wilderness remains shrouded unless patrolled or explored.
+* *Initial Scope (`BasicSetup`):* With no NPCs present in the first playable milestone, the player character is the sole vision source.
+
+**Variable Sight Radius:**
+A character's effective sight radius is calculated dynamically rather than fixed:
+* **Elevation & Terrain:** Standing on high ground (hills, ridges, mesas) expands sight radius; dense forests, canyons, or low-lying terrain can restrict it.
+* **Environmental Conditions (Planned):** Nighttime and weather (dust storms, fog, heavy rain) reduce visibility unless offset by light sources (lanterns, campfires).
+* **Character Traits & Equipment (Planned):** Archetype traits (e.g., keen observation, scouting perks) or gear (spyglasses, watchtowers) can further extend sight range.
 
 #### Resource Acquisition
 
@@ -789,8 +817,22 @@ All world objects in **SettleTown**—from trees and buildings to settlers and w
 ```
 
 ### Technical Details
-    - Engine (Unity, Unreal, custom?)
-    - Networking if multiplayer (if you ever want settlers to also be real players someday?).
+###### World Layering & Depth Architecture
+The 2D world is organized into **six self-contained layers** stacked along fixed Z-bands. Each entity resides on a single `WorldLayer`; solid physics collisions occur **strictly within the same layer**, preventing ground decals or floating effects from interfering with character movement.
+
+| Layer (Bottom → Top) | Base Z | Purpose & Contents |
+| :--- | :--- | :--- |
+| **1. Ground** | `0.0` | Base terrain tilemap (grass, dirt, water, elevation tiles). |
+| **2. Ground Decoration 1** | `100.0` | Under-foundation ground details (paths, pebbles, grass tufts). |
+| **3. Foundation** | `200.0` | Building footprints, floors, porches, and bridges. |
+| **4. Ground Decoration 2** | `300.0` | Non-blocking surface props on top of foundations or ground (rugs, wildflowers, ground shadows). |
+| **5. Entity** | `400.0` *(400–500)* | Gameplay plane: player, NPCs, vehicles/mounts, trees, boulders, fences, and buildings. |
+| **6. Floating** | `600.0` | Clouds, birds, weather particles, and overhead interaction prompts. |
+
+**Depth & Two-Shape Collision (Entity Layer):**
+* **Band-Scoped Y-Sorting:** Entities on the `Entity` layer are dynamically Z-sorted within their 100-unit band based on their ground-level anchor (`y_sort_offset`), allowing characters to walk naturally in front of and behind trees and buildings.
+* **Two-Shape Model:** Each world entity separates its full visual **render rectangle** from a smaller ground-level **collision hull** (e.g., feet for characters, trunk base for trees).
+* **Apparel & Attachments:** Worn items (hats, clothing) are attached as child entities of their character on the `Entity` layer with a minimal local Z offset, ensuring they stay above the character sprite while still being properly occluded when the character walks behind tall canopies or roofs.
 
 ### Development Roadmap
     - Phases (Prototype → Alpha → Beta → Launch).
