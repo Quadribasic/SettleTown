@@ -1,10 +1,27 @@
 use std::time::Duration;
 
-use crate::entities::EntityAssetPlugin;
-use crate::systems::aabb_rendering::{draw_collider_aabbs, toggle_aabb_rendering};
-use crate::{
+use settle_town::entities::EntityAssetPlugin;
+use settle_town::systems::aabb_rendering::{draw_collider_aabbs, toggle_aabb_rendering};
+use settle_town::{
     event_handling::events::{listen_for_file_open_requested, FileOpenRequestedEvent},
-    resources::config::{KeyMapping, SettleTownKeyboardMapping},
+    plugins::{
+        game_world_window::{
+            SettleTownGameWorldWindowPlugin, DEFAULT_WINDOW_HEIGHT, DEFAULT_WINDOW_WIDTH,
+        },
+        layer::{
+            ComputeLayerTask, EdgeDirection, GeneratedWorld, GroundLayerBuilder, GroundTileType,
+            LayerStack, TILE_MAP_TILE_HEIGHT, TILE_MAP_TILE_WIDTH,
+        },
+        splash_screen::SettleTownLoadingSplashScreenPlugin,
+    },
+    resources::{
+        config::{KeyMapping, SettleTownConfig, SettleTownKeyboardMapping},
+        elevation::{ElevationMap, HeightMap},
+        rivers::carve_rivers,
+        world::{PlayerSpawn, WorldCoordinates},
+        world_gen::WorldGenParams,
+    },
+    states::game_states::{GameState, LoadingState},
     systems::keyboard_input::handle_key,
 };
 use bevy::{
@@ -13,24 +30,6 @@ use bevy::{
     window::WindowPlugin,
 };
 use clap::Parser;
-use plugins::{
-    game_world_window::{
-        SettleTownGameWorldWindowPlugin, DEFAULT_WINDOW_HEIGHT, DEFAULT_WINDOW_WIDTH,
-    },
-    layer::{
-        ComputeLayerTask, EdgeDirection, GeneratedWorld, GroundLayerBuilder, GroundTileType,
-        LayerStack, TILE_MAP_TILE_HEIGHT, TILE_MAP_TILE_WIDTH,
-    },
-    splash_screen::SettleTownLoadingSplashScreenPlugin,
-};
-use resources::{
-    config::SettleTownConfig,
-    elevation::{ElevationMap, HeightMap},
-    rivers::carve_rivers,
-    world::{PlayerSpawn, WorldCoordinates},
-    world_gen::WorldGenParams,
-};
-use states::game_states::{GameState, LoadingState};
 
 #[derive(Parser, Debug)]
 #[command(
@@ -50,14 +49,6 @@ struct Args {
     #[arg(long)]
     overwrite_config_file_with_default: bool,
 }
-
-mod components;
-mod entities;
-mod event_handling;
-mod plugins;
-mod resources;
-mod states;
-mod systems;
 
 #[derive(Component)]
 pub struct DefaultWindow;

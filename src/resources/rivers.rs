@@ -2,10 +2,11 @@
 
 #![allow(dead_code)]
 
-use std::{cmp::Ordering, collections::BinaryHeap};
+use std::{cmp::Ordering, collections::BinaryHeap, path::Path};
 
 use fastnoise_lite::{FastNoiseLite, NoiseType};
-use rand::seq::SliceRandom;
+use image::{Rgb, RgbImage};
+use rand::{seq::SliceRandom, Rng};
 
 use super::{
     elevation::{Elevation, ElevationMap, HeightMap},
@@ -15,14 +16,29 @@ use super::{
 /// Weight applied to positive height deltas so A* strongly avoids climbing hills.
 const UPHILL_PENALTY_WEIGHT: f32 = 40.0;
 
-/// Amplitude of seeded meander noise added to each A* step so rivers curve organically.
-const MEANDER_NOISE_WEIGHT: f32 = 1.8;
+/// Amplitude of seeded meander noise added to each tributary A* step.
+const MEANDER_NOISE_WEIGHT: f32 = 2.4;
 
-/// Frequency of the 2D meander noise field.
-const MEANDER_NOISE_FREQUENCY: f32 = 0.06;
+/// Frequency of the 2D meander noise field for tributaries.
+const MEANDER_NOISE_FREQUENCY: f32 = 0.045;
 
-/// Base reference area (`160x160`) used to scale river counts with map size.
+/// Amplitude and frequency of meander noise for the main river so it forms broad, sweeping bends.
+const MAIN_RIVER_MEANDER_WEIGHT: f32 = 5.5;
+const MAIN_RIVER_MEANDER_FREQUENCY: f32 = 0.02;
+
+/// Radius of the circular brush for the main river (diameter ~8 tiles).
+const MAIN_RIVER_RADIUS: isize = 4;
+
+/// Base reference area (`160x160`) used to scale tributary stream counts with map size.
 const BASE_MAP_AREA: f32 = 160.0 * 160.0;
+
+/// Default pixel size per tile when rendering a river/elevation PNG preview.
+pub const DEFAULT_PREVIEW_TILE_PIXELS: u32 = 4;
+
+const WATER_PREVIEW_RGB: Rgb<u8> = Rgb([36, 114, 200]);
+const FLAT_PREVIEW_RGB: Rgb<u8> = Rgb([96, 168, 72]);
+const HILL_PREVIEW_RGB: Rgb<u8> = Rgb([156, 132, 92]);
+const SPAWN_PREVIEW_RGB: Rgb<u8> = Rgb([235, 64, 52]);
 
 /// Summary of the river-carving pass, including the traced centerline paths.
 #[derive(Debug, Clone, Default)]
@@ -54,11 +70,9 @@ impl PartialOrd for AStarNode {
     }
 }
 
-/// Carves `N` spaced meandering rivers from [`Elevation::Hill`] sources down to the nearest
-/// [`Elevation::Water`] lake tile (or map edge) using A* over `height_map`.
-///
-/// Rivers taper from 1 tile wide near the source to 2–3 tiles wide downstream and naturally
-/// merge as tributaries when intersecting previously carved rivers.
+/// Carves a main ~8-tile-wide meandering river across the middle of the map, plus `N` spaced
+/// tributary streams from [`Elevation::Hill`] sources down to the nearest [`Elevation::Water`]
+/// tile (main river or lake) or map edge.
 pub fn carve_rivers(
     height_map: &HeightMap,
     elevation_map: &mut ElevationMap,
@@ -68,18 +82,35 @@ pub fn carve_rivers(
     let height = elevation_map.height();
     let water_density = params.clamped_water_density();
 
-    if width < 4 || height < 4 || water_density <= 0.0 {
+    if width < 8 || height < 8 || water_density <= 0.0 {
         return RiverCarveResult::default();
     }
 
-    let area_scale = (width * height) as f32 / BASE_MAP_AREA;
-    let target_rivers = (area_scale * (2.0 + 6.0 * water_density))
-        .round()
-        .clamp(1.0, 32.0) as usize;
+    let mut result = RiverCarveResult::default();
 
-    let sources = select_river_sources(height_map, elevation_map, params, target_rivers);
+    // 1. Carve the primary ~8-tile-wide river through the middle of the map.
+    let main_seed = params.seed.wrapping_add(0xD1B5_4A32_D192_ED03);
+    let folded_main_seed = ((main_seed ^ (main_seed >> 32)) as u32) as i32;
+    let mut main_meander_noise = FastNoiseLite::with_seed(folded_main_seed);
+    main_meander_noise.set_noise_type(Some(NoiseType::OpenSimplex2));
+    main_meander_noise.set_frequency(Some(MAIN_RIVER_MEANDER_FREQUENCY));
+
+    if let Some(main_path) =
+        find_main_river_path(height_map, &main_meander_noise, params)
+    {
+        result.carved_tile_count += carve_wide_river_path(elevation_map, &main_path, MAIN_RIVER_RADIUS);
+        result.river_paths.push(main_path);
+    }
+
+    // 2. Carve smaller tributary streams from hill sources into the main river or lakes.
+    let area_scale = (width * height) as f32 / BASE_MAP_AREA;
+    let target_tributaries = (area_scale * (1.5 + 4.0 * water_density))
+        .round()
+        .clamp(1.0, 16.0) as usize;
+
+    let sources = select_river_sources(height_map, elevation_map, params, target_tributaries);
     if sources.is_empty() {
-        return RiverCarveResult::default();
+        return result;
     }
 
     let meander_seed = params.seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
@@ -88,18 +119,167 @@ pub fn carve_rivers(
     meander_noise.set_noise_type(Some(NoiseType::OpenSimplex2));
     meander_noise.set_frequency(Some(MEANDER_NOISE_FREQUENCY));
 
-    let mut result = RiverCarveResult::default();
     for source in sources {
         if elevation_map.get(source.0, source.1) == Some(Elevation::Water) {
             continue;
         }
         if let Some(path) = find_river_path(height_map, elevation_map, &meander_noise, source) {
-            result.carved_tile_count += carve_river_path(elevation_map, &path);
+            result.carved_tile_count += carve_tributary_path(elevation_map, &path);
             result.river_paths.push(path);
         }
     }
 
     result
+}
+
+/// Routes the primary river across the middle of the map (West->East or South->North)
+/// using A* over `height_map` with broad meander noise.
+fn find_main_river_path(
+    height_map: &HeightMap,
+    meander_noise: &FastNoiseLite,
+    params: &WorldGenParams,
+) -> Option<Vec<(usize, usize)>> {
+    let width = height_map.width();
+    let height = height_map.height();
+    let total = width * height;
+    let mut rng = params.create_rng();
+
+    let (start, goal) = match rng.gen_range(0..4) {
+        // West -> East across the middle band
+        0 => {
+            let min_y = (height * 3 / 10).max(1);
+            let max_y = (height * 7 / 10).min(height - 2).max(min_y);
+            ((0, rng.gen_range(min_y..=max_y)), (width - 1, rng.gen_range(min_y..=max_y)))
+        }
+        // South -> North across the middle band
+        1 => {
+            let min_x = (width * 3 / 10).max(1);
+            let max_x = (width * 7 / 10).min(width - 2).max(min_x);
+            ((rng.gen_range(min_x..=max_x), 0), (rng.gen_range(min_x..=max_x), height - 1))
+        }
+        // North-West -> South-East diagonal
+        2 => {
+            let high_y_min = (height * 65 / 100).max(1);
+            let high_y_max = (height * 92 / 100).min(height - 2).max(high_y_min);
+            let low_y_min = (height * 8 / 100).max(1);
+            let low_y_max = (height * 35 / 100).min(height - 2).max(low_y_min);
+            (
+                (0, rng.gen_range(high_y_min..=high_y_max)),
+                (width - 1, rng.gen_range(low_y_min..=low_y_max)),
+            )
+        }
+        // South-West -> North-East diagonal
+        _ => {
+            let low_y_min = (height * 8 / 100).max(1);
+            let low_y_max = (height * 35 / 100).min(height - 2).max(low_y_min);
+            let high_y_min = (height * 65 / 100).max(1);
+            let high_y_max = (height * 92 / 100).min(height - 2).max(high_y_min);
+            (
+                (0, rng.gen_range(low_y_min..=low_y_max)),
+                (width - 1, rng.gen_range(high_y_min..=high_y_max)),
+            )
+        }
+    };
+
+    let start_idx = start.1 * width + start.0;
+    let goal_idx = goal.1 * width + goal.0;
+
+    let mut g_score = vec![f32::INFINITY; total];
+    let mut prev = vec![usize::MAX; total];
+    let mut heap = BinaryHeap::new();
+
+    g_score[start_idx] = 0.0;
+    heap.push(AStarNode {
+        cost: manhattan(start, goal),
+        index: start_idx,
+    });
+
+    let heights = height_map.values();
+    let mut reached = false;
+
+    while let Some(AStarNode { index, .. }) = heap.pop() {
+        if index == goal_idx {
+            reached = true;
+            break;
+        }
+
+        let x = index % width;
+        let y = index / width;
+        let h_a = heights[index];
+        let neighbors = [
+            (x > 0).then(|| index - 1),
+            (x + 1 < width).then(|| index + 1),
+            (y > 0).then(|| index - width),
+            (y + 1 < height).then(|| index + width),
+        ];
+
+        for n_idx in neighbors.into_iter().flatten() {
+            let nx = n_idx % width;
+            let ny = n_idx / width;
+            let dh = (heights[n_idx] - h_a).max(0.0);
+            let uphill_penalty = dh * UPHILL_PENALTY_WEIGHT;
+            let noise_val = (meander_noise.get_noise_2d(nx as f32, ny as f32) + 1.0) * 0.5;
+            let step_cost = 1.0 + uphill_penalty + noise_val * MAIN_RIVER_MEANDER_WEIGHT;
+
+            let tentative_g = g_score[index] + step_cost;
+            if tentative_g < g_score[n_idx] {
+                g_score[n_idx] = tentative_g;
+                prev[n_idx] = index;
+                let f = tentative_g + manhattan((nx, ny), goal);
+                heap.push(AStarNode {
+                    cost: f,
+                    index: n_idx,
+                });
+            }
+        }
+    }
+
+    if !reached {
+        return None;
+    }
+
+    let mut cur = goal_idx;
+    let mut path = Vec::new();
+    while cur != usize::MAX {
+        path.push((cur % width, cur / width));
+        if cur == start_idx {
+            break;
+        }
+        cur = prev[cur];
+    }
+    path.reverse();
+    Some(path)
+}
+
+fn manhattan(a: (usize, usize), b: (usize, usize)) -> f32 {
+    (a.0.abs_diff(b.0) + a.1.abs_diff(b.1)) as f32
+}
+
+/// Carves a wide river channel along `path` using a circular brush of `radius` tiles.
+fn carve_wide_river_path(
+    elevation_map: &mut ElevationMap,
+    path: &[(usize, usize)],
+    radius: isize,
+) -> usize {
+    let mut carved = 0;
+    let r_sq = radius * radius;
+    for &(cx, cy) in path {
+        for dy in -radius..=radius {
+            for dx in -radius..=radius {
+                if dx * dx + dy * dy > r_sq {
+                    continue;
+                }
+                if let (Some(nx), Some(ny)) =
+                    (cx.checked_add_signed(dx), cy.checked_add_signed(dy))
+                {
+                    if carve_tile(elevation_map, nx, ny) {
+                        carved += 1;
+                    }
+                }
+            }
+        }
+    }
+    carved
 }
 
 /// Selects up to `target_count` spaced [`Elevation::Hill`] tiles to act as river sources.
@@ -238,9 +418,9 @@ fn find_river_path(
     Some(path)
 }
 
-/// Carves [`Elevation::Water`] along `path`, tapering from 1 tile wide near the source to
-/// 2–3 tiles wide downstream.
-fn carve_river_path(elevation_map: &mut ElevationMap, path: &[(usize, usize)]) -> usize {
+/// Carves [`Elevation::Water`] along a tributary `path`, tapering from 1 tile wide near
+/// the source to 2 tiles wide downstream.
+fn carve_tributary_path(elevation_map: &mut ElevationMap, path: &[(usize, usize)]) -> usize {
     if path.is_empty() {
         return 0;
     }
@@ -255,31 +435,15 @@ fn carve_river_path(elevation_map: &mut ElevationMap, path: &[(usize, usize)]) -
             i as f32 / (len - 1) as f32
         };
 
-        if t < 0.35 {
+        if t < 0.55 {
             if carve_tile(elevation_map, x, y) {
                 carved += 1;
             }
-        } else if t < 0.75 {
-            // 2x2 brush for a 2-tile-wide channel without diagonal gaps.
+        } else {
+            // 2x2 brush for a 2-tile-wide stream downstream without diagonal gaps.
             for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
                 if carve_tile(elevation_map, x + dx, y + dy) {
                     carved += 1;
-                }
-            }
-        } else {
-            // 3-tile-wide plus/diamond brush downstream.
-            let offsets = [
-                (0_isize, 0_isize),
-                (-1, 0),
-                (1, 0),
-                (0, -1),
-                (0, 1),
-            ];
-            for (dx, dy) in offsets {
-                if let (Some(nx), Some(ny)) = (x.checked_add_signed(dx), y.checked_add_signed(dy)) {
-                    if carve_tile(elevation_map, nx, ny) {
-                        carved += 1;
-                    }
                 }
             }
         }
@@ -294,6 +458,59 @@ fn carve_tile(elevation_map: &mut ElevationMap, x: usize, y: usize) -> bool {
     } else {
         false
     }
+}
+
+/// Renders an [`ElevationMap`] into an RGB image where each tile is `tile_pixels x tile_pixels`
+/// (with `y` flipped so north is at the top of the image).
+pub fn render_elevation_preview_image(
+    elevation_map: &ElevationMap,
+    spawn_tile: Option<(usize, usize)>,
+    tile_pixels: u32,
+) -> RgbImage {
+    let scale = tile_pixels.max(1);
+    let width = elevation_map.width();
+    let height = elevation_map.height();
+    let mut img = RgbImage::new((width as u32) * scale, (height as u32) * scale);
+
+    for y in 0..height {
+        let img_y_base = ((height - 1 - y) as u32) * scale;
+        for x in 0..width {
+            let color = if spawn_tile == Some((x, y)) {
+                SPAWN_PREVIEW_RGB
+            } else {
+                match elevation_map.get(x, y).unwrap_or(Elevation::Flat) {
+                    Elevation::Water => WATER_PREVIEW_RGB,
+                    Elevation::Flat => FLAT_PREVIEW_RGB,
+                    Elevation::Hill => HILL_PREVIEW_RGB,
+                }
+            };
+
+            let img_x_base = (x as u32) * scale;
+            for py in 0..scale {
+                for px in 0..scale {
+                    img.put_pixel(img_x_base + px, img_y_base + py, color);
+                }
+            }
+        }
+    }
+
+    img
+}
+
+/// Renders an [`ElevationMap`] to a PNG file on disk, creating parent directories if needed.
+pub fn render_elevation_preview_png(
+    elevation_map: &ElevationMap,
+    spawn_tile: Option<(usize, usize)>,
+    tile_pixels: u32,
+    output_path: &Path,
+) -> Result<(), image::ImageError> {
+    if let Some(parent) = output_path.parent() {
+        if !parent.as_os_str().is_empty() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+    }
+    let img = render_elevation_preview_image(elevation_map, spawn_tile, tile_pixels);
+    img.save(output_path)
 }
 
 #[cfg(test)]
@@ -346,5 +563,25 @@ mod tests {
                 "River should terminate at lake/tributary or map edge"
             );
         }
+    }
+
+    #[test]
+    fn elevation_preview_image_renders_4x4_blue_water_and_spawn_marker() {
+        let hm = HeightMap::from_raw(4, 3, vec![0.5; 12]);
+        let mut elev = ElevationMap::from_height_map_with_densities(&hm, 0.0, 0.0, 0);
+        elev.set(1, 2, Elevation::Water);
+        elev.set(3, 0, Elevation::Hill);
+
+        let img = render_elevation_preview_image(&elev, Some((0, 0)), DEFAULT_PREVIEW_TILE_PIXELS);
+        assert_eq!(img.dimensions(), (16, 12));
+
+        // Tile (1, 2) is at y = 2 (top row in image -> img_y = 0..4, img_x = 4..8).
+        assert_eq!(*img.get_pixel(5, 1), WATER_PREVIEW_RGB);
+        // Tile (3, 0) is at y = 0 (bottom row in image -> img_y = 8..12, img_x = 12..16).
+        assert_eq!(*img.get_pixel(13, 9), HILL_PREVIEW_RGB);
+        // Spawn marker at (0, 0) -> img_y = 8..12, img_x = 0..4.
+        assert_eq!(*img.get_pixel(1, 9), SPAWN_PREVIEW_RGB);
+        // Flat tile at (2, 1) -> img_y = 4..8, img_x = 8..12.
+        assert_eq!(*img.get_pixel(9, 5), FLAT_PREVIEW_RGB);
     }
 }

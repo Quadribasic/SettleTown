@@ -11,10 +11,7 @@ use bevy::{
 use bevy_egui::{egui, EguiContextPass, EguiContexts, EguiPlugin};
 use clap::Parser;
 
-use resources::config::{KeyMapping, SettleTownKeyboardMapping};
-use systems::keyboard_input::handle_key;
-
-use crate::{
+use settle_town::{
     entities::{
         schema::{
             ColliderShape, ColliderSpec, EntityDefinition, EntityType, SpriteSpec,
@@ -23,14 +20,11 @@ use crate::{
         EntityAssetPlugin,
     },
     event_handling::events::FileOpenRequestedEvent,
+    resources::config::{KeyMapping, SettleTownKeyboardMapping},
+    systems::keyboard_input::handle_key,
 };
 
 struct MainThreadMarker;
-
-mod entities;
-mod event_handling;
-mod resources;
-mod systems;
 
 #[derive(Parser, Debug)]
 #[command(
@@ -192,7 +186,9 @@ fn setup_system(
 
     let shortcut_for_load_file = keyboard_mapping
         .get_shortcut_for_event(
-            &event_handling::events::ShortcutableEvent::FileOpenRequested(FileOpenRequestedEvent),
+            &settle_town::event_handling::events::ShortcutableEvent::FileOpenRequested(
+                FileOpenRequestedEvent,
+            ),
         )
         .unwrap_or_else(|| "CMD+O".to_string());
 

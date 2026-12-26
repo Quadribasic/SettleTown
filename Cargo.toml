@@ -3,13 +3,21 @@ name = "SettleTown"
 version = "0.0.1"
 edition = "2021"
 
+[lib]
+name = "settle_town"
+path = "src/lib.rs"
+
 [[bin]]
 name = "game"
-path = "src/main.rs"
+path = "src/bin/game.rs"
 
 [[bin]]
 name = "editor"
-path = "src/editor.rs"
+path = "src/bin/editor.rs"
+
+[[bin]]
+name = "preview"
+path = "src/bin/preview.rs"
 
 [package.metadata.settletown]
 qualifier = "com"
@@ -27,6 +35,7 @@ clap = { version = "4.5.1", features = ["derive"] }
 directories = "5.0"
 dyn-clone = "1.0.17"
 fastnoise-lite = "1.1.1"
+image = { version = "0.25", default-features = false, features = ["png"] }
 mapgen = "0.4"
 rand = "0.8.5"
 serde = { version="1.0.215", features=["derive"] }

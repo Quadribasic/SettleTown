@@ -16,6 +16,7 @@ dependencies = [
  "directories",
  "dyn-clone",
  "fastnoise-lite",
+ "image",
  "mapgen",
  "rand",
  "rfd",

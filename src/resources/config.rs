@@ -138,7 +138,7 @@ pub struct KeyMapping {
     pub event_trigger: Box<dyn Triggerable>,
 }
 
-#[derive(Debug, Resource)]
+#[derive(Debug, Default, Resource)]
 pub struct SettleTownKeyboardMapping {
     pub key_mappings: Vec<KeyMapping>,
 }

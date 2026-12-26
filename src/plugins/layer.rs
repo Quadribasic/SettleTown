@@ -412,7 +412,7 @@ impl Layer {
     }
 }
 
-#[derive(Resource)]
+#[derive(Default, Resource)]
 pub struct LayerStack {
     /// A stack of layers to be rendered, the lower (i.e. closer to the ground) ones pushed on first
     stack: Vec<Layer>,
