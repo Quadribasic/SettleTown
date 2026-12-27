@@ -1,3 +1,4 @@
+pub mod biomes;
 pub mod config;
 pub mod elevation;
 pub mod rivers;

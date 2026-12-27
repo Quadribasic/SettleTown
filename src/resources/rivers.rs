@@ -26,8 +26,8 @@ const MEANDER_NOISE_FREQUENCY: f32 = 0.045;
 const MAIN_RIVER_MEANDER_WEIGHT: f32 = 5.5;
 const MAIN_RIVER_MEANDER_FREQUENCY: f32 = 0.02;
 
-/// Radius of the circular brush for the main river (diameter ~8 tiles).
-const MAIN_RIVER_RADIUS: isize = 4;
+/// Average radius of the circular brush for the main river (diameter ~8 tiles).
+const MAIN_RIVER_BASE_RADIUS: f32 = 4.0;
 
 /// Base reference area (`160x160`) used to scale tributary stream counts with map size.
 const BASE_MAP_AREA: f32 = 160.0 * 160.0;
@@ -98,15 +98,19 @@ pub fn carve_rivers(
     if let Some(main_path) =
         find_main_river_path(height_map, &main_meander_noise, params)
     {
-        result.carved_tile_count += carve_wide_river_path(elevation_map, &main_path, MAIN_RIVER_RADIUS);
+        result.carved_tile_count += carve_wide_river_path(
+            elevation_map,
+            &main_path,
+            &main_meander_noise,
+        );
         result.river_paths.push(main_path);
     }
 
     // 2. Carve smaller tributary streams from hill sources into the main river or lakes.
     let area_scale = (width * height) as f32 / BASE_MAP_AREA;
-    let target_tributaries = (area_scale * (1.5 + 4.0 * water_density))
+    let target_tributaries = (area_scale * (4.0 + 10.0 * water_density))
         .round()
-        .clamp(1.0, 16.0) as usize;
+        .clamp(3.0, 28.0) as usize;
 
     let sources = select_river_sources(height_map, elevation_map, params, target_tributaries);
     if sources.is_empty() {
@@ -129,6 +133,7 @@ pub fn carve_rivers(
         }
     }
 
+    elevation_map.resolve_water_pinches();
     result
 }
 
@@ -255,15 +260,29 @@ fn manhattan(a: (usize, usize), b: (usize, usize)) -> f32 {
     (a.0.abs_diff(b.0) + a.1.abs_diff(b.1)) as f32
 }
 
-/// Carves a wide river channel along `path` using a circular brush of `radius` tiles.
+/// Carves a main river channel along `path` with noise-modulated width averaging ~8 tiles
+/// (minimum 2x2 tiles, expanding up to ~12 tiles in wider bends).
 fn carve_wide_river_path(
     elevation_map: &mut ElevationMap,
     path: &[(usize, usize)],
-    radius: isize,
+    width_noise: &FastNoiseLite,
 ) -> usize {
     let mut carved = 0;
-    let r_sq = radius * radius;
     for &(cx, cy) in path {
+        // Noise in [-1.0, 1.0] modulates radius between ~1.5 (min 2-3 wide) and ~6.0 (~12 wide),
+        // averaging ~4.0 (~8 tiles wide).
+        let n = width_noise.get_noise_2d(cx as f32 * 1.5, cy as f32 * 1.5);
+        let radius = (MAIN_RIVER_BASE_RADIUS + n * 2.2).round().clamp(1.0, 6.0) as isize;
+        if radius <= 1 {
+            for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                if carve_tile(elevation_map, cx + dx, cy + dy) {
+                    carved += 1;
+                }
+            }
+            continue;
+        }
+
+        let r_sq = radius * radius;
         for dy in -radius..=radius {
             for dx in -radius..=radius {
                 if dx * dx + dy * dy > r_sq {
@@ -315,7 +334,7 @@ fn select_river_sources(
     candidates.shuffle(&mut rng);
 
     let min_dim = width.min(height) as f32;
-    let min_spacing = (min_dim / (target_count as f32).sqrt() * 0.65).max(10.0);
+    let min_spacing = (min_dim / (target_count as f32).sqrt() * 0.45).max(8.0);
     let min_spacing_sq = min_spacing * min_spacing;
 
     let mut chosen: Vec<(usize, usize)> = Vec::with_capacity(target_count);
@@ -418,37 +437,17 @@ fn find_river_path(
     Some(path)
 }
 
-/// Carves [`Elevation::Water`] along a tributary `path`, tapering from 1 tile wide near
-/// the source to 2 tiles wide downstream.
+/// Carves [`Elevation::Water`] along a tributary `path` with at least a 2x2 channel so
+/// shoreline auto-tiling always has clean opposing banks without overlapping grass.
 fn carve_tributary_path(elevation_map: &mut ElevationMap, path: &[(usize, usize)]) -> usize {
-    if path.is_empty() {
-        return 0;
-    }
-
-    let len = path.len();
     let mut carved = 0;
-
-    for (i, &(x, y)) in path.iter().enumerate() {
-        let t = if len <= 1 {
-            0.0
-        } else {
-            i as f32 / (len - 1) as f32
-        };
-
-        if t < 0.55 {
-            if carve_tile(elevation_map, x, y) {
+    for &(x, y) in path {
+        for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+            if carve_tile(elevation_map, x + dx, y + dy) {
                 carved += 1;
-            }
-        } else {
-            // 2x2 brush for a 2-tile-wide stream downstream without diagonal gaps.
-            for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-                if carve_tile(elevation_map, x + dx, y + dy) {
-                    carved += 1;
-                }
             }
         }
     }
-
     carved
 }
 

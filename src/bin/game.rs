@@ -15,6 +15,7 @@ use settle_town::{
         splash_screen::SettleTownLoadingSplashScreenPlugin,
     },
     resources::{
+        biomes::BiomeMap,
         config::{KeyMapping, SettleTownConfig, SettleTownKeyboardMapping},
         elevation::{ElevationMap, HeightMap},
         rivers::carve_rivers,
@@ -205,6 +206,7 @@ fn create_game_world(
         let height_map = HeightMap::generate(&params);
         let mut elevation_map = ElevationMap::from_height_map(&height_map, &params);
         let _river_result = carve_rivers(&height_map, &mut elevation_map, &params);
+        let biome_map = BiomeMap::generate(&height_map, &params);
 
         let world_coords = WorldCoordinates::new(
             TILE_MAP_TILE_WIDTH,
@@ -248,57 +250,7 @@ fn create_game_world(
                         (EdgeDirection::Left, GroundTileType::GrassEdgeLeft),
                     ],
                 )
-                .generate_variegated_base(GroundTileType::RockyDirt, &mut rng)
-                // .decorate_edge_tiles_differing_from_base(
-                //     GroundTileType::Grass,
-                //     (
-                //         GroundTileType::GrassEdgeTop,
-                //         GroundTileType::GrassEdgeRight,
-                //         GroundTileType::GrassEdgeBottom,
-                //         GroundTileType::GrassEdgeLeft,
-                //     ),
-                // )
-                // .replace_inside_top_left_corners(
-                //     GroundTileType::Grass,
-                //     GroundTileType::GrassEdgeInsideCornerTopLeft,
-                // )
-                // Add alternatives last to simplify processing of tiles.
-                .add_alternative_for(
-                    GroundTileType::Grass,
-                    GroundTileType::GrassAlternate1,
-                    0.033,
-                    &mut rng,
-                )
-                .add_alternative_for(
-                    GroundTileType::Grass,
-                    GroundTileType::GrassAlternate2,
-                    0.033,
-                    &mut rng,
-                )
-                .add_alternative_for(
-                    GroundTileType::Grass,
-                    GroundTileType::GrassAlternate3,
-                    0.033,
-                    &mut rng,
-                )
-                .add_alternative_for(
-                    GroundTileType::RockyDirt,
-                    GroundTileType::RockyDirtAlternate1,
-                    0.033,
-                    &mut rng,
-                )
-                .add_alternative_for(
-                    GroundTileType::RockyDirt,
-                    GroundTileType::RockyDirtAlternate2,
-                    0.033,
-                    &mut rng,
-                )
-                .add_alternative_for(
-                    GroundTileType::RockyDirt,
-                    GroundTileType::RockyDirtAlternate3,
-                    0.033,
-                    &mut rng,
-                )
+                .apply_biomes_and_elevation(&elevation_map, &biome_map, &mut rng)
                 .build(),
         );
 
@@ -307,6 +259,7 @@ fn create_game_world(
             layer_stack,
             height_map,
             elevation_map,
+            biome_map,
             player_spawn,
         }
     });
@@ -325,6 +278,7 @@ fn poll_layer_stack_task(
         commands.insert_resource(generated.layer_stack);
         commands.insert_resource(generated.height_map);
         commands.insert_resource(generated.elevation_map);
+        commands.insert_resource(generated.biome_map);
         commands.insert_resource(generated.player_spawn);
         next_state.set(LoadingState::ReticulatingSplines);
     }

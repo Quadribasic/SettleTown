@@ -377,6 +377,43 @@ impl ElevationMap {
         self.tiles = next;
     }
 
+    /// Widens diagonal water pinches (`NW`+`SE` or `NE`+`SW` land corners around a single
+    /// water tile) by 1 tile so 3x6 shoreline tilesets never have to draw two opposite corners.
+    pub fn resolve_water_pinches(&mut self) {
+        if self.width < 3 || self.height < 3 {
+            return;
+        }
+        let mut additions = Vec::new();
+        for y in 1..(self.height - 1) {
+            for x in 1..(self.width - 1) {
+                if self.get(x, y) != Some(Elevation::Water) {
+                    continue;
+                }
+                let n = self.get(x, y + 1) == Some(Elevation::Water);
+                let s = self.get(x, y - 1) == Some(Elevation::Water);
+                let w = self.get(x - 1, y) == Some(Elevation::Water);
+                let e = self.get(x + 1, y) == Some(Elevation::Water);
+                if !(n && s && w && e) {
+                    continue;
+                }
+                let nw = self.get(x - 1, y + 1) == Some(Elevation::Water);
+                let ne = self.get(x + 1, y + 1) == Some(Elevation::Water);
+                let sw = self.get(x - 1, y - 1) == Some(Elevation::Water);
+                let se = self.get(x + 1, y - 1) == Some(Elevation::Water);
+
+                if !nw && !se {
+                    additions.push((x - 1, y + 1));
+                }
+                if !ne && !sw {
+                    additions.push((x + 1, y + 1));
+                }
+            }
+        }
+        for (ax, ay) in additions {
+            self.set(ax, ay, Elevation::Water);
+        }
+    }
+
     fn count_cardinal_water_neighbors(&self, x: usize, y: usize) -> u8 {
         let mut count = 0;
         if x > 0 && self.tiles[y * self.width + (x - 1)] == Elevation::Water {

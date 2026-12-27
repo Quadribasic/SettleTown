@@ -4,8 +4,10 @@ use bevy::{
     app::{Plugin, Update},
     asset::{AssetServer, Assets, Handle},
     ecs::{component::Component, entity::Entity, system::Query},
+    input::ButtonInput,
+    log::info,
     math::Vec2,
-    prelude::{Commands, Res, Resource},
+    prelude::{in_state, Commands, IntoScheduleConfigs, KeyCode, Res, Resource, Single, With},
     tasks::Task,
     transform::components::Transform,
 };
@@ -22,8 +24,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     entities::{schema::EntityDefinition, spawn_entity_from_definition, YSortOffset},
+    plugins::player_character::PlayerCharacter,
     resources::{
-        elevation::{ElevationMap, HeightMap},
+        biomes::{Biome, BiomeMap},
+        elevation::{Elevation, ElevationMap, HeightMap},
         world::{PlayerSpawn, WorldCoordinates},
         world_gen::WorldGenParams,
     },
@@ -170,6 +174,63 @@ fn y_sort_entities(mut query: Query<(&mut Transform, &YSortOffset, &WorldLayer)>
     }
 }
 
+/// Logs a 7x7 tile grid around the player when `F3` is pressed, showing `Elevation` and
+/// `water_layer` texture indices for debugging shoreline transitions.
+fn debug_dump_tiles_around_player(
+    keys: Res<ButtonInput<KeyCode>>,
+    player: Single<&Transform, With<PlayerCharacter>>,
+    world_coords: Res<WorldCoordinates>,
+    elevation_map: Option<Res<ElevationMap>>,
+    layer_stack: Option<Res<LayerStack>>,
+    params: Res<WorldGenParams>,
+) {
+    if !keys.just_pressed(KeyCode::F3) {
+        return;
+    }
+
+    let pos = player.translation.truncate();
+    let Some((tx, ty)) = world_coords.world_to_tile(pos, TILE_MAP_TILE_WIDTH, TILE_MAP_TILE_HEIGHT)
+    else {
+        info!("F3 debug: player at {pos:?} is outside WorldCoordinates");
+        return;
+    };
+
+    let water_layer = layer_stack
+        .as_ref()
+        .and_then(|stack| (stack.get_num_layers() >= 3).then(|| stack.get_layer_at_level(1)))
+        .flatten();
+
+    let mut lines = Vec::new();
+    for dy in (-3_isize..=3).rev() {
+        let mut row = String::new();
+        for dx in -3_isize..=3 {
+            let cell = match (tx.checked_add_signed(dx), ty.checked_add_signed(dy)) {
+                (Some(nx), Some(ny)) => {
+                    let elev_ch = match elevation_map.as_ref().and_then(|m| m.get(nx, ny)) {
+                        Some(Elevation::Water) => 'W',
+                        Some(Elevation::Flat) => 'F',
+                        Some(Elevation::Hill) => 'H',
+                        None => '?',
+                    };
+                    let w_idx = water_layer
+                        .and_then(|l| l.get_tile_index_at(nx, ny))
+                        .map_or_else(|| "--".to_string(), |idx| format!("{idx:02}"));
+                    format!("{elev_ch}({w_idx})")
+                }
+                _ => "  OOB ".to_string(),
+            };
+            row.push_str(&format!("{cell} "));
+        }
+        lines.push(format!("y={:+} | {row}", dy));
+    }
+
+    info!(
+        "F3 tile dump (seed={:#x}, player_tile=({tx}, {ty})):\n{}",
+        params.seed,
+        lines.join("\n")
+    );
+}
+
 pub struct SettleTownLayerPlugin<S: States> {
     enabled_state: S,
 }
@@ -198,7 +259,14 @@ impl<S: States> Plugin for SettleTownLayerPlugin<S> {
                 spawn_starter_entities,
             ),
         );
-        app.add_systems(Update, (hydrate_spawned_entities, y_sort_entities));
+        app.add_systems(
+            Update,
+            (
+                hydrate_spawned_entities,
+                y_sort_entities,
+                debug_dump_tiles_around_player.run_if(in_state(self.enabled_state.clone())),
+            ),
+        );
         app.add_plugins(TilemapPlugin);
     }
 }
@@ -229,19 +297,20 @@ fn setup_rendering_of_layers(
             y: height,
         };
 
-        let grass_texture = asset_server.load("tiles/ground.png");
+        let texture_path = layer.texture_path().to_string();
+        let tilemap_texture = asset_server.load(texture_path);
 
         let mut tile_storage = TileStorage::empty(tilemap_size);
         let tilemap_entity = commands.spawn_empty().id();
 
         for x in 0..width {
             for y in 0..height {
-                if let Some(ground_type) = layer.get_tile_type_at(x as usize, y as usize) {
+                if let Some(tile_index) = layer.get_tile_index_at(x as usize, y as usize) {
                     let tile_pos = TilePos { x, y };
                     let tile_entity = commands
                         .spawn((TileBundle {
                             position: tile_pos,
-                            texture_index: TileTextureIndex(ground_type.into()),
+                            texture_index: TileTextureIndex(tile_index),
                             tilemap_id: TilemapId(tilemap_entity),
                             ..Default::default()
                         },))
@@ -273,7 +342,7 @@ fn setup_rendering_of_layers(
                 map_type,
                 size: tilemap_size,
                 storage: tile_storage,
-                texture: TilemapTexture::Single(grass_texture),
+                texture: TilemapTexture::Single(tilemap_texture),
                 tile_size,
                 anchor: TilemapAnchor::Center,
                 transform: Transform::from_xyz(0.0, 0.0, tilemap_layer.base_z()),
@@ -284,11 +353,12 @@ fn setup_rendering_of_layers(
 }
 
 /// Output of the background world generation task, containing the rendered layer stack,
-/// continuous heightmap, discrete elevation grid, and safe player spawn position.
+/// continuous heightmap, discrete elevation grid, biome assignments, and safe player spawn.
 pub struct GeneratedWorld {
     pub layer_stack: LayerStack,
     pub height_map: HeightMap,
     pub elevation_map: ElevationMap,
+    pub biome_map: BiomeMap,
     pub player_spawn: PlayerSpawn,
 }
 
@@ -314,6 +384,10 @@ pub enum EdgeDirection {
 #[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 pub enum GroundTileType {
     GrassEdgeInsideCornerTopLeft = 1,
+    RockyDirtEdgeInsideTopLeft = 4,
+    RockyDirtEdgeInsideTopRight = 5,
+    RockyDirtEdgeInsideBottomLeft = 10,
+    RockyDirtEdgeInsideBottomRight = 11,
     GrassEdgeOutsideTopLeft = 12,
     GrassEdgeTop = 13,
     GrassEdgeOutsideTopRight = 14,
@@ -346,27 +420,67 @@ impl From<GroundTileType> for u32 {
     }
 }
 
+/// Tile indices in the 3x6 `tiles/watergrass.png` shoreline tilesheet.
+#[repr(u32)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WaterShoreTile {
+    IslandTopLeft = 1,
+    IslandTopRight = 2,
+    IslandBottomLeft = 4,
+    IslandBottomRight = 5,
+    OuterTopLeft = 6,
+    EdgeTop = 7,
+    OuterTopRight = 8,
+    EdgeLeft = 9,
+    Center = 10,
+    EdgeRight = 11,
+    OuterBottomLeft = 12,
+    EdgeBottom = 13,
+    OuterBottomRight = 14,
+    Ripple1 = 15,
+    Ripple2 = 16,
+    Ripple3 = 17,
+}
+
+impl From<WaterShoreTile> for u32 {
+    fn from(val: WaterShoreTile) -> Self {
+        val as u32
+    }
+}
+
 /// A layer that can be rendered to the screen.
 #[derive(Clone)]
 pub struct Layer {
-    /// The size of the layer, (height, width), in tiles.
-    /// NOTE: This may need to be changed to pixels (or other units) in the future if we want to
-    ///       support layers that are more than just 32x32 tiles.
+    /// The size of the layer, (width, height), in tiles.
     layer_size: (usize, usize),
-    // tiles: Vec<Vec<Option<Arc<&dyn RenderableTileType>>>>,
     tiles: Vec<Vec<Option<GroundTileType>>>,
+    raw_indices: Option<Vec<Vec<Option<u32>>>>,
     default_tile: Option<GroundTileType>,
+    texture_path: String,
 }
 
 impl Layer {
-    /// Initialize an empty `Layer` with a specified width and height.
+    /// Initialize an empty `Layer` with a specified width and height using `tiles/ground.png`.
     pub fn new(width: usize, height: usize) -> Self {
-        let tiles: Vec<Vec<Option<GroundTileType>>> = vec![vec![None; width]; height];
+        let tiles: Vec<Vec<Option<GroundTileType>>> = vec![vec![None; height]; width];
 
         Self {
             layer_size: (width, height),
             tiles,
+            raw_indices: None,
             default_tile: None,
+            texture_path: String::from("tiles/ground.png"),
+        }
+    }
+
+    /// Initialize an empty `Layer` backed by raw tile texture indices from `texture_path`.
+    pub fn new_raw(width: usize, height: usize, texture_path: impl Into<String>) -> Self {
+        Self {
+            layer_size: (width, height),
+            tiles: vec![vec![None; height]; width],
+            raw_indices: Some(vec![vec![None; height]; width]),
+            default_tile: None,
+            texture_path: texture_path.into(),
         }
     }
 
@@ -384,9 +498,16 @@ impl Layer {
 
         Self {
             tiles,
+            raw_indices: None,
             layer_size: (width, height),
-            default_tile: Some(base_tile.clone()),
+            default_tile: Some(base_tile),
+            texture_path: String::from("tiles/ground.png"),
         }
+    }
+
+    /// Returns the asset path of the tilesheet texture used by this layer.
+    pub fn texture_path(&self) -> &str {
+        &self.texture_path
     }
 
     pub fn get_size(&self) -> (usize, usize) {
@@ -403,8 +524,29 @@ impl Layer {
         None
     }
 
+    /// Returns the tile texture index at `(x, y)` regardless of whether the layer uses
+    /// `GroundTileType` or raw tile indices.
+    pub fn get_tile_index_at(&self, x: usize, y: usize) -> Option<u32> {
+        if let Some(raw) = &self.raw_indices {
+            return raw.get(x).and_then(|row| row.get(y)).copied().flatten();
+        }
+        self.get_tile_type_at(x, y).map(u32::from)
+    }
+
     pub fn set_tile_type_at(&mut self, x: usize, y: usize, tile_type: GroundTileType) {
-        self.tiles[x][y] = Some(tile_type.clone());
+        self.tiles[x][y] = Some(tile_type);
+    }
+
+    /// Clears any tile at `(x, y)` to `None`.
+    pub fn clear_tile_at(&mut self, x: usize, y: usize) {
+        self.tiles[x][y] = None;
+    }
+
+    /// Sets a raw tile texture index at `(x, y)` for custom-tilesheet layers.
+    pub fn set_tile_index_at(&mut self, x: usize, y: usize, index: u32) {
+        if let Some(raw) = &mut self.raw_indices {
+            raw[x][y] = Some(index);
+        }
     }
 
     pub fn get_default_tile_type(&self) -> Option<GroundTileType> {
@@ -452,6 +594,8 @@ impl LayerStack {
 #[derive(Clone)]
 pub struct GroundLayerBuilder {
     ground_layer: Layer,
+    water_layer: Layer,
+    has_water_layer: bool,
     ground_decoration_layer: Layer,
     edge_map: HashMap<(GroundTileType, EdgeDirection), GroundTileType>,
 }
@@ -459,12 +603,213 @@ pub struct GroundLayerBuilder {
 impl GroundLayerBuilder {
     pub fn new(width: usize, height: usize, base_type: GroundTileType) -> Self {
         let ground_layer = Layer::new_from_base_tile(width, height, base_type);
+        let water_layer = Layer::new_raw(width, height, "tiles/watergrass.png");
         let ground_decoration_layer = Layer::new(width, height);
         GroundLayerBuilder {
             ground_layer,
+            water_layer,
+            has_water_layer: false,
             ground_decoration_layer,
             edge_map: HashMap::new(),
         }
+    }
+
+    /// Populates biome-specific `Flat` and `Hill` ground tiles and auto-tiled `Water`
+    /// shoreline transitions on `"tiles/watergrass.png"`.
+    pub fn apply_biomes_and_elevation(
+        &mut self,
+        elevation_map: &ElevationMap,
+        biome_map: &BiomeMap,
+        rng: &mut impl Rng,
+    ) -> Self {
+        let (width, height) = self.ground_layer.get_size();
+        let is_water = |tx: isize, ty: isize| -> bool {
+            if tx < 0 || ty < 0 || tx >= width as isize || ty >= height as isize {
+                // Treat out-of-bounds as water so rivers/lakes reaching the edge stay open.
+                return true;
+            }
+            elevation_map.get(tx as usize, ty as usize) == Some(Elevation::Water)
+        };
+
+        let is_badlands_ground = |tx: usize, ty: usize| -> bool {
+            let elev = elevation_map.get(tx, ty).unwrap_or(Elevation::Flat);
+            if elev == Elevation::Water
+                || biome_map.get(tx, ty).unwrap_or(Biome::Prairie) != Biome::Badlands
+            {
+                return false;
+            }
+            // Keep a 1-tile green riverbank next to water so watergrass.png blends smoothly
+            // before transitioning into Badlands rocky dirt.
+            let ix = tx as isize;
+            let iy = ty as isize;
+            for dy in -1_isize..=1 {
+                for dx in -1_isize..=1 {
+                    if !is_water(ix + dx, iy + dy) {
+                        continue;
+                    }
+                    let nx = ix + dx;
+                    let ny = iy + dy;
+                    if nx >= 0 && ny >= 0 && nx < width as isize && ny < height as isize {
+                        return false;
+                    }
+                }
+            }
+            true
+        };
+
+        for y in 0..height {
+            for x in 0..width {
+                let biome = biome_map.get(x, y).unwrap_or(Biome::Prairie);
+                let elev = elevation_map.get(x, y).unwrap_or(Elevation::Flat);
+                let effective_biome = if biome == Biome::Badlands && !is_badlands_ground(x, y) {
+                    Biome::Prairie
+                } else {
+                    biome
+                };
+
+                let ground_tile = match (effective_biome, elev) {
+                    (Biome::Prairie, Elevation::Flat | Elevation::Water) => {
+                        match rng.gen_range(0..100) {
+                            0..=3 => GroundTileType::GrassAlternate1,
+                            4..=7 => GroundTileType::GrassAlternate2,
+                            8..=11 => GroundTileType::GrassAlternate3,
+                            _ => GroundTileType::Grass,
+                        }
+                    }
+                    (Biome::Woodland, Elevation::Flat | Elevation::Water) => {
+                        match rng.gen_range(0..100) {
+                            0..=14 => GroundTileType::GrassAlternate1,
+                            15..=29 => GroundTileType::GrassAlternate2,
+                            30..=44 => GroundTileType::GrassAlternate3,
+                            _ => GroundTileType::Grass,
+                        }
+                    }
+                    (Biome::Badlands, Elevation::Flat | Elevation::Water) => {
+                        match rng.gen_range(0..100) {
+                            0..=7 => GroundTileType::RockyDirtAlternate1,
+                            8..=15 => GroundTileType::RockyDirtAlternate2,
+                            16..=23 => GroundTileType::RockyDirtAlternate3,
+                            _ => GroundTileType::RockyDirt,
+                        }
+                    }
+                    (Biome::Prairie | Biome::Woodland, Elevation::Hill) => {
+                        match rng.gen_range(0..100) {
+                            0..=14 => GroundTileType::GrassAlternate1,
+                            15..=29 => GroundTileType::GrassAlternate2,
+                            _ => GroundTileType::Grass,
+                        }
+                    }
+                    (Biome::Badlands, Elevation::Hill) => GroundTileType::RockyDirtAlternate3,
+                };
+                self.ground_layer.set_tile_type_at(x, y, ground_tile);
+
+                if elev == Elevation::Water {
+                    // Never float map-border grass edges on top of impassable water tiles.
+                    self.ground_decoration_layer.clear_tile_at(x, y);
+                    self.has_water_layer = true;
+                    let ix = x as isize;
+                    let iy = y as isize;
+                    let n = is_water(ix, iy + 1);
+                    let s = is_water(ix, iy - 1);
+                    let w = is_water(ix - 1, iy);
+                    let e = is_water(ix + 1, iy);
+
+                    let water_tile = if !n && !w {
+                        WaterShoreTile::OuterTopLeft
+                    } else if !n && !e {
+                        WaterShoreTile::OuterTopRight
+                    } else if !s && !w {
+                        WaterShoreTile::OuterBottomLeft
+                    } else if !s && !e {
+                        WaterShoreTile::OuterBottomRight
+                    } else if !n {
+                        WaterShoreTile::EdgeTop
+                    } else if !s {
+                        WaterShoreTile::EdgeBottom
+                    } else if !w {
+                        WaterShoreTile::EdgeLeft
+                    } else if !e {
+                        WaterShoreTile::EdgeRight
+                    } else if !is_water(ix + 1, iy - 1) {
+                        WaterShoreTile::IslandTopLeft
+                    } else if !is_water(ix - 1, iy - 1) {
+                        WaterShoreTile::IslandTopRight
+                    } else if !is_water(ix + 1, iy + 1) {
+                        WaterShoreTile::IslandBottomLeft
+                    } else if !is_water(ix - 1, iy + 1) {
+                        WaterShoreTile::IslandBottomRight
+                    } else {
+                        match rng.gen_range(0..24) {
+                            0 => WaterShoreTile::Ripple1,
+                            1 => WaterShoreTile::Ripple2,
+                            2 => WaterShoreTile::Ripple3,
+                            _ => WaterShoreTile::Center,
+                        }
+                    };
+
+                    self.water_layer.set_tile_index_at(x, y, water_tile.into());
+                } else {
+                    // Add rocky dirt edge transitions onto grass tiles bordering Badlands dirt.
+                    let is_dirt = |tx: isize, ty: isize| -> bool {
+                        if tx < 0 || ty < 0 || tx >= width as isize || ty >= height as isize {
+                            return false;
+                        }
+                        is_badlands_ground(tx as usize, ty as usize)
+                    };
+
+                    if effective_biome != Biome::Badlands {
+                        let ix = x as isize;
+                        let iy = y as isize;
+                        let dirt_n = is_dirt(ix, iy + 1);
+                        let dirt_s = is_dirt(ix, iy - 1);
+                        let dirt_w = is_dirt(ix - 1, iy);
+                        let dirt_e = is_dirt(ix + 1, iy);
+
+                        let transition = match (dirt_n, dirt_s, dirt_w, dirt_e) {
+                            (true, false, true, false) => {
+                                Some(GroundTileType::RockyDirtEdgeInsideTopLeft)
+                            }
+                            (true, false, false, true) => {
+                                Some(GroundTileType::RockyDirtEdgeInsideTopRight)
+                            }
+                            (false, true, true, false) => {
+                                Some(GroundTileType::RockyDirtEdgeInsideBottomLeft)
+                            }
+                            (false, true, false, true) => {
+                                Some(GroundTileType::RockyDirtEdgeInsideBottomRight)
+                            }
+                            (true, false, false, false) => Some(GroundTileType::RockyDirtEdgeBottom),
+                            (false, true, false, false) => Some(GroundTileType::RockyDirtEdgeTop),
+                            (false, false, true, false) => Some(GroundTileType::RockyDirtEdgeRight),
+                            (false, false, false, true) => Some(GroundTileType::RockyDirtEdgeLeft),
+                            (false, false, false, false) => {
+                                if is_dirt(ix - 1, iy + 1) {
+                                    Some(GroundTileType::RockyDirtEdgeOutsideBottomRight)
+                                } else if is_dirt(ix + 1, iy + 1) {
+                                    Some(GroundTileType::RockyDirtEdgeOutsideBottomLeft)
+                                } else if is_dirt(ix - 1, iy - 1) {
+                                    Some(GroundTileType::RockyDirtEdgeOutsideTopRight)
+                                } else if is_dirt(ix + 1, iy - 1) {
+                                    Some(GroundTileType::RockyDirtEdgeOutsideTopLeft)
+                                } else {
+                                    None
+                                }
+                            }
+                            _ => None,
+                        };
+
+                        if let Some(edge_tile) = transition {
+                            // Preserve existing map-border edge tiles on the outermost ring.
+                            if self.ground_decoration_layer.get_tile_type_at(x, y).is_none() {
+                                self.ground_decoration_layer.set_tile_type_at(x, y, edge_tile);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        self.clone()
     }
 
     pub fn add_alternative_for(
@@ -734,10 +1079,18 @@ impl GroundLayerBuilder {
     // }
 
     pub fn build(&self) -> Vec<Layer> {
-        vec![
-            self.ground_layer.clone(),
-            self.ground_decoration_layer.clone(),
-        ]
+        if self.has_water_layer {
+            vec![
+                self.ground_layer.clone(),
+                self.water_layer.clone(),
+                self.ground_decoration_layer.clone(),
+            ]
+        } else {
+            vec![
+                self.ground_layer.clone(),
+                self.ground_decoration_layer.clone(),
+            ]
+        }
     }
 }
 
@@ -872,5 +1225,115 @@ mod tests {
             decoration.get_tile_type_at(15, 15),
             Some(GroundTileType::GrassEdgeOutsideTopRight)
         );
+    }
+
+    #[test]
+    fn ground_layer_builder_renders_biomes_and_water_shorelines() {
+        let params = WorldGenParams {
+            seed: 42,
+            world_size: WorldSize::Custom {
+                width: 16,
+                height: 16,
+            },
+            biome_count: 3,
+            ..Default::default()
+        };
+        let (w, h) = params.dimensions();
+        let hm = HeightMap::from_raw(w, h, vec![0.5; w * h]);
+        let mut elev = ElevationMap::from_height_map_with_densities(&hm, 0.0, 0.0, 0);
+        // 3x3 lake at x=4..=6, y=4..=6
+        for y in 4..=6 {
+            for x in 4..=6 {
+                elev.set(x, y, Elevation::Water);
+            }
+        }
+        let biomes = BiomeMap::generate(&hm, &params);
+        let mut rng = params.create_rng();
+
+        let layers = GroundLayerBuilder::new(w, h, GroundTileType::Grass)
+            .apply_biomes_and_elevation(&elev, &biomes, &mut rng)
+            .build();
+
+        assert_eq!(layers.len(), 3);
+        let water_layer = &layers[1];
+        assert_eq!(water_layer.texture_path(), "tiles/watergrass.png");
+        // Center of 3x3 lake is (5, 5)
+        let center_idx = water_layer.get_tile_index_at(5, 5).unwrap();
+        assert!(
+            [
+                WaterShoreTile::Center as u32,
+                WaterShoreTile::Ripple1 as u32,
+                WaterShoreTile::Ripple2 as u32,
+                WaterShoreTile::Ripple3 as u32,
+            ]
+            .contains(&center_idx)
+        );
+        // Top-left corner of lake in Bevy (y=6 is top/north, x=4 is left/west)
+        assert_eq!(
+            water_layer.get_tile_index_at(4, 6),
+            Some(WaterShoreTile::OuterTopLeft as u32)
+        );
+        // Bottom-right corner of lake (y=4 is bottom/south, x=6 is right/east)
+        assert_eq!(
+            water_layer.get_tile_index_at(6, 4),
+            Some(WaterShoreTile::OuterBottomRight as u32)
+        );
+    }
+
+    #[test]
+    fn water_shoreline_renders_island_bottom_right_at_concave_nw_bend() {
+        let params = WorldGenParams {
+            seed: 42,
+            world_size: WorldSize::Custom {
+                width: 8,
+                height: 8,
+            },
+            ..Default::default()
+        };
+        let hm = HeightMap::from_raw(8, 8, vec![0.5; 64]);
+        let mut elev = ElevationMap::from_height_map_with_densities(&hm, 0.0, 0.0, 0);
+        // Left channel: x=0..=3, y=1..=3; Upper-right channel: x=3..=7, y=2..=4
+        // Tile (3, 3) has N=(3,4) Water, W=(2,3) Water, S=(3,2) Water, E=(4,3) Water, NW=(2,4) Flat!
+        for x in 0..=3 {
+            for y in 1..=3 {
+                elev.set(x, y, Elevation::Water);
+            }
+        }
+        for x in 3..=7 {
+            for y in 2..=4 {
+                elev.set(x, y, Elevation::Water);
+            }
+        }
+        let biomes = BiomeMap::generate(&hm, &params);
+        let mut rng = params.create_rng();
+        let layers = GroundLayerBuilder::new(8, 8, GroundTileType::Grass)
+            .apply_biomes_and_elevation(&elev, &biomes, &mut rng)
+            .build();
+
+        assert_eq!(
+            layers[1].get_tile_index_at(3, 3),
+            Some(WaterShoreTile::IslandBottomRight as u32)
+        );
+    }
+
+    #[test]
+    fn resolve_water_pinches_eliminates_opposite_diagonal_land_corners() {
+        let hm = HeightMap::from_raw(6, 5, vec![0.5; 30]);
+        let mut elev = ElevationMap::from_height_map_with_densities(&hm, 0.0, 0.0, 0);
+        // Reproduce the exact F3 bend:
+        // y=1: x=0..=2 Water; y=2: x=0..=5 Water; y=3: x=2..=5 Water.
+        for x in 0..=2 {
+            elev.set(x, 1, Elevation::Water);
+        }
+        for x in 0..=5 {
+            elev.set(x, 2, Elevation::Water);
+        }
+        for x in 2..=5 {
+            elev.set(x, 3, Elevation::Water);
+        }
+
+        elev.resolve_water_pinches();
+        // NW of (2, 2) is (1, 3), which should be widened to Water so (2, 2) only has SE land.
+        assert_eq!(elev.get(1, 3), Some(Elevation::Water));
     }
 }
