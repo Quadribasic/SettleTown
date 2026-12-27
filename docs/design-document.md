@@ -493,6 +493,12 @@ A character's effective sight radius is calculated dynamically rather than fixed
 * **Environmental Conditions (Planned):** Nighttime and weather (dust storms, fog, heavy rain) reduce visibility unless offset by light sources (lanterns, campfires).
 * **Character Traits & Equipment (Planned):** Archetype traits (e.g., keen observation, scouting perks) or gear (spyglasses, watchtowers) can further extend sight range.
 
+###### Water Depth & River Crossing *(Planned)*
+To prevent rivers and lakes from permanently isolating starting regions while reinforcing frontier traversal mechanics, water tiles are planned to be split into two depth tiers:
+* **Shallow Water (Fords & Streams):** Shallow river crossings, tributary streams, and lake margins can be **forded** using an oxen-drawn wagon or horse (and optionally waded on foot at reduced speed). Procedural river generation should guarantee at least one shallow ford along major rivers so early-game exploration is not soft-locked.
+* **Deep Water (Main Channels & Lakes):** Deep river channels and lake interiors are impassable to walking and standard fording; crossing them requires **building a bridge** (placed on the `Foundation` layer) or using a **boat**.
+* *Initial Scope (`BasicSetup`):* All `Water` tiles are treated uniformly as impassable until vehicles, boats, and bridge construction are implemented.
+
 #### Resource Acquisition
 
 #### Founding the Town
