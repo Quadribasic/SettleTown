@@ -475,17 +475,35 @@ pub enum ElevatedTile {
     Left = 17,
     Center = 18,
     Right = 19,
+    InnerBottomLeft = 20,
+    InnerBottomRight = 21,
     BottomLeft = 29,
     Bottom = 30,
     BottomRight = 31,
+    LeftWithCliff = 32,
+    RightWithCliff = 33,
     CliffLeft = 41,
     CliffCenter = 42,
     CliffRight = 43,
+    LeftWithCliffBase = 44,
+    RightWithCliffBase = 45,
     CliffBaseLeft = 53,
     CliffBaseCenter = 54,
     CliffBaseRight = 55,
+    CliffStepDiagRight = 56,
+    CliffStepDiagLeft = 84,
     InnerTopLeft = 108,
     InnerTopRight = 109,
+    BottomRightWithCliffBase = 110,
+    BottomLeftWithCliffBase = 111,
+    BottomStepLeft = 112,
+    CliffStepUpperLeft = 113,
+    CliffStepLowerRight = 114,
+    CliffBaseStepRight = 115,
+    BottomStepRight = 116,
+    CliffStepUpperRight = 117,
+    CliffStepLowerLeft = 118,
+    CliffBaseStepLeft = 119,
 }
 
 impl From<ElevatedTile> for u32 {
@@ -841,6 +859,12 @@ impl GroundLayerBuilder {
                     let se = is_hill(ix + 1, iy - 1);
                     let nw2 = is_hill(ix - 1, iy + 2);
                     let ne2 = is_hill(ix + 1, iy + 2);
+                    let sw2 = is_hill(ix - 1, iy - 2);
+                    let se2 = is_hill(ix + 1, iy - 2);
+                    let s2 = is_hill(ix, iy - 2);
+
+                    let step1_l = w && sw && !sw2 && !(e && se && !se2);
+                    let step1_r = e && se && !se2 && !(w && sw && !sw2);
 
                     let top_tile = if !n && !w {
                         ElevatedTile::TopLeft
@@ -848,16 +872,36 @@ impl GroundLayerBuilder {
                         ElevatedTile::TopRight
                     } else if !n {
                         ElevatedTile::Top
-                    } else if !s && !w && !nw && !nw2 {
+                    } else if !s && !w && !nw && nw2 {
+                        ElevatedTile::BottomLeftWithCliffBase
+                    } else if !s && !e && !ne && ne2 {
+                        ElevatedTile::BottomRightWithCliffBase
+                    } else if !s && !w && !nw {
                         ElevatedTile::BottomLeft
-                    } else if !s && !e && !ne && !ne2 {
+                    } else if !s && !e && !ne {
                         ElevatedTile::BottomRight
+                    } else if !s && step1_l {
+                        ElevatedTile::BottomStepLeft
+                    } else if !s && step1_r {
+                        ElevatedTile::BottomStepRight
                     } else if !s {
                         ElevatedTile::Bottom
-                    } else if !w && !nw {
+                    } else if !w && nw {
+                        ElevatedTile::LeftWithCliff
+                    } else if !e && ne {
+                        ElevatedTile::RightWithCliff
+                    } else if !w && nw2 {
+                        ElevatedTile::LeftWithCliffBase
+                    } else if !e && ne2 {
+                        ElevatedTile::RightWithCliffBase
+                    } else if !w {
                         ElevatedTile::Left
-                    } else if !e && !ne {
+                    } else if !e {
                         ElevatedTile::Right
+                    } else if !sw && s2 {
+                        ElevatedTile::InnerBottomLeft
+                    } else if !se && s2 {
+                        ElevatedTile::InnerBottomRight
                     } else if !nw {
                         ElevatedTile::InnerTopLeft
                     } else if !ne {
@@ -885,20 +929,39 @@ impl GroundLayerBuilder {
 
                     // Render the vertical cliff face and base shadow immediately south of hill edges.
                     if !s && y > 0 && elevation_map.get(x, y - 1) == Some(Elevation::Flat) {
-                        let cliff_tile = if !w && !nw && !sw && !nw2 {
+                        let lower_r = !e && !se && ne;
+                        let lower_l = !w && !sw && nw;
+
+                        let cliff_tile = if !w && !nw && !sw {
                             ElevatedTile::CliffLeft
-                        } else if !e && !ne && !se && !ne2 {
+                        } else if !e && !ne && !se {
                             ElevatedTile::CliffRight
+                        } else if step1_l && lower_r {
+                            ElevatedTile::CliffStepDiagRight
+                        } else if step1_r && lower_l {
+                            ElevatedTile::CliffStepDiagLeft
+                        } else if step1_l {
+                            ElevatedTile::CliffStepUpperLeft
+                        } else if step1_r {
+                            ElevatedTile::CliffStepUpperRight
+                        } else if lower_r {
+                            ElevatedTile::CliffStepLowerRight
+                        } else if lower_l {
+                            ElevatedTile::CliffStepLowerLeft
                         } else {
                             ElevatedTile::CliffCenter
                         };
                         elev_layer.set_tile_index_at(x, y - 1, cliff_tile.into());
 
                         if y > 1 && elevation_map.get(x, y - 2) == Some(Elevation::Flat) {
-                            let base_tile = if !w && !nw && !sw && !nw2 {
+                            let base_tile = if !w && !nw && !sw {
                                 ElevatedTile::CliffBaseLeft
-                            } else if !e && !ne && !se && !ne2 {
+                            } else if !e && !ne && !se {
                                 ElevatedTile::CliffBaseRight
+                            } else if lower_r {
+                                ElevatedTile::CliffBaseStepRight
+                            } else if lower_l {
+                                ElevatedTile::CliffBaseStepLeft
                             } else {
                                 ElevatedTile::CliffBaseCenter
                             };
@@ -1674,5 +1737,168 @@ mod tests {
                 "expected CliffCenter tile for {biome:?}"
             );
         }
+    }
+
+    #[test]
+    fn stepped_southern_cliff_edges_use_step_transition_tiles() {
+        let params = WorldGenParams {
+            seed: 1,
+            world_size: WorldSize::Custom {
+                width: 14,
+                height: 12,
+            },
+            biome_count: 1,
+            ..Default::default()
+        };
+        let (w, h) = params.dimensions();
+        let hm = HeightMap::from_raw(w, h, vec![0.5; w * h]);
+        let biomes = BiomeMap::generate(&hm, &params);
+        let mut elev = ElevationMap::from_height_map_with_densities(&hm, 0.0, 0.0, 0);
+
+        // Build a plateau whose southern edge steps down in the middle and back up on the right:
+        // cols 2..=3: y in 6..=9 (higher left)
+        // cols 4..=6: y in 5..=9 (lower middle -> step-up-left at col 3/4, step-up-right at col 6/7)
+        // cols 7..=8: y in 6..=9 (higher right)
+        for y in 6..=9 {
+            for x in 2..=8 {
+                elev.set(x, y, Elevation::Hill);
+            }
+        }
+        for x in 4..=6 {
+            elev.set(x, 5, Elevation::Hill);
+        }
+
+        let mut rng = params.create_rng();
+        let layers = GroundLayerBuilder::new(w, h, GroundTileType::Grass)
+            .apply_biomes_and_elevation(&elev, &biomes, &mut rng)
+            .build();
+
+        let elevated_layers: Vec<&Layer> = layers
+            .iter()
+            .filter(|l| l.texture_path().starts_with("tiles/elevated-"))
+            .collect();
+        let tile_at = |x: usize, y: usize| -> Option<u32> {
+            elevated_layers
+                .iter()
+                .find_map(|l| l.get_tile_index_at(x, y))
+        };
+
+        // Step-up to the left between col 3 (higher) and col 4 (lower):
+        assert_eq!(tile_at(3, 6), Some(ElevatedTile::BottomStepRight as u32));
+        assert_eq!(tile_at(3, 5), Some(ElevatedTile::CliffStepUpperRight as u32));
+        assert_eq!(tile_at(4, 4), Some(ElevatedTile::CliffStepLowerLeft as u32));
+        assert_eq!(tile_at(4, 3), Some(ElevatedTile::CliffBaseStepLeft as u32));
+
+        // Step-up to the right between col 6 (lower) and col 7 (higher):
+        assert_eq!(tile_at(7, 6), Some(ElevatedTile::BottomStepLeft as u32));
+        assert_eq!(tile_at(7, 5), Some(ElevatedTile::CliffStepUpperLeft as u32));
+        assert_eq!(tile_at(6, 4), Some(ElevatedTile::CliffStepLowerRight as u32));
+        assert_eq!(tile_at(6, 3), Some(ElevatedTile::CliffBaseStepRight as u32));
+    }
+
+    #[test]
+    fn diagonal_staircase_cliff_uses_combined_diagonal_step_tiles() {
+        let params = WorldGenParams {
+            seed: 1,
+            world_size: WorldSize::Custom {
+                width: 12,
+                height: 12,
+            },
+            biome_count: 1,
+            ..Default::default()
+        };
+        let (w, h) = params.dimensions();
+        let hm = HeightMap::from_raw(w, h, vec![0.5; w * h]);
+        let biomes = BiomeMap::generate(&hm, &params);
+        let mut elev = ElevationMap::from_height_map_with_densities(&hm, 0.0, 0.0, 0);
+
+        // 1-tile-per-column diagonal staircase ascending to the northeast.
+        for x in 2..=6 {
+            let min_y = x + 1;
+            for y in min_y..=9 {
+                elev.set(x, y, Elevation::Hill);
+            }
+        }
+
+        let mut rng = params.create_rng();
+        let layers = GroundLayerBuilder::new(w, h, GroundTileType::Grass)
+            .apply_biomes_and_elevation(&elev, &biomes, &mut rng)
+            .build();
+
+        let elevated_layers: Vec<&Layer> = layers
+            .iter()
+            .filter(|l| l.texture_path().starts_with("tiles/elevated-"))
+            .collect();
+        let tile_at = |x: usize, y: usize| -> Option<u32> {
+            elevated_layers
+                .iter()
+                .find_map(|l| l.get_tile_index_at(x, y))
+        };
+
+        // Interior staircase step at (4, 5) has both an upper-left step and a lower-right step.
+        assert_eq!(tile_at(4, 5), Some(ElevatedTile::BottomStepLeft as u32));
+        assert_eq!(tile_at(4, 4), Some(ElevatedTile::CliffStepDiagRight as u32));
+        assert_eq!(tile_at(4, 3), Some(ElevatedTile::CliffBaseStepRight as u32));
+    }
+
+    #[test]
+    fn two_tile_vertical_cliff_jump_uses_vertical_rim_and_rocky_edge_tiles() {
+        let params = WorldGenParams {
+            seed: 1,
+            world_size: WorldSize::Custom {
+                width: 12,
+                height: 12,
+            },
+            biome_count: 1,
+            ..Default::default()
+        };
+        let (w, h) = params.dimensions();
+        let hm = HeightMap::from_raw(w, h, vec![0.5; w * h]);
+        let biomes = BiomeMap::generate(&hm, &params);
+        let mut elev = ElevationMap::from_height_map_with_densities(&hm, 0.0, 0.0, 0);
+
+        // Matches the 2-tile vertical jump pattern:
+        // cols 1..=3: y in 2..=9 (extends south past the jump)
+        // col 4:      y in 5..=9 (2 tiles higher than col 3's cliff)
+        // col 5:      y in 7..=9 (2 tiles higher than col 4's cliff)
+        for y in 2..=9 {
+            for x in 1..=3 {
+                elev.set(x, y, Elevation::Hill);
+            }
+        }
+        for y in 5..=9 {
+            elev.set(4, y, Elevation::Hill);
+        }
+        for y in 7..=9 {
+            elev.set(5, y, Elevation::Hill);
+        }
+
+        let mut rng = params.create_rng();
+        let layers = GroundLayerBuilder::new(w, h, GroundTileType::Grass)
+            .apply_biomes_and_elevation(&elev, &biomes, &mut rng)
+            .build();
+
+        let elevated_layers: Vec<&Layer> = layers
+            .iter()
+            .filter(|l| l.texture_path().starts_with("tiles/elevated-"))
+            .collect();
+        let tile_at = |x: usize, y: usize| -> Option<u32> {
+            elevated_layers
+                .iter()
+                .find_map(|l| l.get_tile_index_at(x, y))
+        };
+
+        // At col 3 (vertical eastern rim meeting col 4's cliff): uses LPC inner-corner trio 21/33/45.
+        assert_eq!(tile_at(3, 5), Some(ElevatedTile::InnerBottomRight as u32));
+        assert_eq!(tile_at(3, 4), Some(ElevatedTile::RightWithCliff as u32));
+        assert_eq!(tile_at(3, 3), Some(ElevatedTile::RightWithCliffBase as u32));
+
+        // At col 4, y=5: BottomRightWithCliffBase connects to col 5's cliff base above-right.
+        assert_eq!(
+            tile_at(4, 5),
+            Some(ElevatedTile::BottomRightWithCliffBase as u32)
+        );
+        assert_eq!(tile_at(4, 4), Some(ElevatedTile::CliffRight as u32));
+        assert_eq!(tile_at(4, 3), Some(ElevatedTile::CliffBaseRight as u32));
     }
 }
