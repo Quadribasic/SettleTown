@@ -49,6 +49,10 @@ struct Args {
     /// Add the base configuration file, overwriting it if it exists.
     #[arg(long)]
     overwrite_config_file_with_default: bool,
+
+    /// World generation seed (defaults to `WorldGenParams::default().seed`).
+    #[arg(long)]
+    seed: Option<u64>,
 }
 
 #[derive(Component)]
@@ -91,7 +95,11 @@ fn main() {
 
     // Insert the configuration resource into the app
     app.insert_resource(configuration);
-    app.init_resource::<WorldGenParams>();
+    let mut world_gen_params = WorldGenParams::default();
+    if let Some(seed) = args.seed {
+        world_gen_params.seed = seed;
+    }
+    app.insert_resource(world_gen_params);
 
     // This just controls whether we want to exit after clobbering or initializing the configuration
     // file.
@@ -281,5 +289,19 @@ fn poll_layer_stack_task(
         commands.insert_resource(generated.biome_map);
         commands.insert_resource(generated.player_spawn);
         next_state.set(LoadingState::ReticulatingSplines);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn args_parses_optional_seed() {
+        let default_args = Args::try_parse_from(["game"]).unwrap();
+        assert_eq!(default_args.seed, None);
+
+        let seeded_args = Args::try_parse_from(["game", "--seed", "9"]).unwrap();
+        assert_eq!(seeded_args.seed, Some(9));
     }
 }
