@@ -2,9 +2,11 @@
 
 #![allow(dead_code)]
 
+use std::collections::VecDeque;
+
 use bevy::prelude::Resource;
 use fastnoise_lite::{FastNoiseLite, NoiseType};
-use rand::Rng;
+use rand::{seq::SliceRandom, Rng};
 use serde::{Deserialize, Serialize};
 
 use super::{elevation::HeightMap, world_gen::WorldGenParams};
@@ -52,17 +54,26 @@ impl BiomeMap {
             &[Biome::Prairie, Biome::Badlands, Biome::Woodland]
         };
 
-        // Place 2–3 Voronoi seeds per biome so regions wrap organically across the map.
+        // Place one well-separated Voronoi seed per biome on an angular ring around the map
+        // center so every biome claims a large, sweeping macro-region.
         let mut rng = params.create_rng();
-        let sites_per_biome = 2;
-        let mut sites: Vec<(f32, f32, Biome)> =
-            Vec::with_capacity(palette.len() * sites_per_biome);
-        for &biome in palette {
-            for _ in 0..sites_per_biome {
-                let sx = rng.gen_range(0.0..width as f32);
-                let sy = rng.gen_range(0.0..height as f32);
-                sites.push((sx, sy, biome));
-            }
+        let mut ordered_palette = palette.to_vec();
+        ordered_palette.shuffle(&mut rng);
+
+        let cx = width as f32 * 0.5;
+        let cy = height as f32 * 0.5;
+        let min_dim = width.min(height) as f32;
+        let base_angle = rng.gen_range(0.0..std::f32::consts::TAU);
+        let angle_step = std::f32::consts::TAU / ordered_palette.len() as f32;
+
+        let mut sites: Vec<(f32, f32, Biome)> = Vec::with_capacity(ordered_palette.len());
+        for (i, biome) in ordered_palette.into_iter().enumerate() {
+            let angle_jitter = rng.gen_range(-0.25..0.25);
+            let angle = base_angle + angle_step * i as f32 + angle_jitter;
+            let radius = min_dim * rng.gen_range(0.24..0.34);
+            let sx = (cx + angle.cos() * radius).clamp(0.0, width as f32 - 1.0);
+            let sy = (cy + angle.sin() * radius).clamp(0.0, height as f32 - 1.0);
+            sites.push((sx, sy, biome));
         }
 
         // Low-frequency domain warp so biome boundaries curve naturally instead of forming straight lines.
@@ -70,13 +81,13 @@ impl BiomeMap {
         let folded_seed = ((warp_seed ^ (warp_seed >> 32)) as u32) as i32;
         let mut warp_x = FastNoiseLite::with_seed(folded_seed);
         warp_x.set_noise_type(Some(NoiseType::OpenSimplex2));
-        warp_x.set_frequency(Some(0.015));
+        warp_x.set_frequency(Some(0.012));
 
         let mut warp_y = FastNoiseLite::with_seed(folded_seed.wrapping_add(1));
         warp_y.set_noise_type(Some(NoiseType::OpenSimplex2));
-        warp_y.set_frequency(Some(0.015));
+        warp_y.set_frequency(Some(0.012));
 
-        let warp_amp = (width.min(height) as f32) * 0.12;
+        let warp_amp = min_dim * 0.12;
         let mut tiles = Vec::with_capacity(total);
 
         for y in 0..height {
@@ -92,11 +103,11 @@ impl BiomeMap {
                     let dx = wx - sx;
                     let dy = wy - sy;
                     let dist = (dx * dx + dy * dy).sqrt();
-                    // Gentle height bias: high ground slightly favors Badlands, mid/low favors Prairie/Woodland.
+                    // Very gentle height bias so elevation nudges boundaries without creating isolated islands.
                     let height_bias = match biome {
-                        Biome::Badlands => (1.0 - h) * 18.0,
-                        Biome::Prairie => h * 12.0,
-                        Biome::Woodland => (h - 0.5).abs() * 14.0,
+                        Biome::Badlands => (1.0 - h) * 3.0,
+                        Biome::Prairie => h * 2.0,
+                        Biome::Woodland => (h - 0.5).abs() * 2.5,
                     };
                     let score = dist + height_bias;
                     if score < best_score {
@@ -115,7 +126,84 @@ impl BiomeMap {
             tiles,
         };
         map.smooth_boundaries();
+        let min_region_tiles = total.div_ceil(10).max(1);
+        map.absorb_small_components(min_region_tiles);
         map
+    }
+
+    /// Absorbs any 4-connected biome region smaller than `min_region_tiles` into its
+    /// most frequent neighboring biome so small isolated patches cannot occur.
+    fn absorb_small_components(&mut self, min_region_tiles: usize) {
+        let total = self.width * self.height;
+        if total == 0 || min_region_tiles <= 1 {
+            return;
+        }
+
+        loop {
+            let mut visited = vec![false; total];
+            let mut changed = false;
+
+            for start in 0..total {
+                if visited[start] {
+                    continue;
+                }
+                let biome = self.tiles[start];
+                let mut queue = VecDeque::new();
+                let mut component = Vec::new();
+                let mut neighbor_counts = [0_usize; 3];
+
+                visited[start] = true;
+                queue.push_back(start);
+
+                while let Some(idx) = queue.pop_front() {
+                    component.push(idx);
+                    let x = idx % self.width;
+                    let y = idx / self.width;
+                    let neighbors = [
+                        x.checked_sub(1).map(|nx| y * self.width + nx),
+                        (x + 1 < self.width).then_some(y * self.width + x + 1),
+                        y.checked_sub(1).map(|ny| ny * self.width + x),
+                        (y + 1 < self.height).then_some((y + 1) * self.width + x),
+                    ];
+
+                    for n_idx in neighbors.into_iter().flatten() {
+                        let nb = self.tiles[n_idx];
+                        if nb == biome {
+                            if !visited[n_idx] {
+                                visited[n_idx] = true;
+                                queue.push_back(n_idx);
+                            }
+                        } else {
+                            match nb {
+                                Biome::Prairie => neighbor_counts[0] += 1,
+                                Biome::Badlands => neighbor_counts[1] += 1,
+                                Biome::Woodland => neighbor_counts[2] += 1,
+                            }
+                        }
+                    }
+                }
+
+                if component.len() < min_region_tiles && neighbor_counts.iter().any(|&c| c > 0) {
+                    let replacement = if neighbor_counts[0] >= neighbor_counts[1]
+                        && neighbor_counts[0] >= neighbor_counts[2]
+                    {
+                        Biome::Prairie
+                    } else if neighbor_counts[1] >= neighbor_counts[2] {
+                        Biome::Badlands
+                    } else {
+                        Biome::Woodland
+                    };
+                    for idx in component {
+                        self.tiles[idx] = replacement;
+                    }
+                    changed = true;
+                }
+            }
+
+            if !changed {
+                break;
+            }
+        }
     }
 
     /// Runs a cellular smoothing pass to eliminate single-tile biome peninsulas and pinholes.
@@ -229,5 +317,65 @@ mod tests {
         assert!(bm_3.count(Biome::Prairie) > 0);
         assert!(bm_3.count(Biome::Badlands) > 0);
         assert!(bm_3.count(Biome::Woodland) > 0);
+    }
+
+    #[test]
+    fn biome_regions_cover_at_least_ten_percent_of_map() {
+        for seed in [0, 1, 42, 12345, 999_999] {
+            for biome_count in [2, 3] {
+                let params = WorldGenParams {
+                    seed,
+                    world_size: WorldSize::Small,
+                    biome_count,
+                    ..Default::default()
+                };
+                let hm = HeightMap::generate(&params);
+                let bm = BiomeMap::generate(&hm, &params);
+                let total = bm.width() * bm.height();
+                let min_area = total / 10;
+
+                assert!(bm.count(Biome::Prairie) >= min_area);
+                assert!(bm.count(Biome::Badlands) >= min_area);
+                if biome_count == 3 {
+                    assert!(bm.count(Biome::Woodland) >= min_area);
+                }
+
+                // Every 4-connected biome region must also be at least 10% of the map.
+                let mut visited = vec![false; total];
+                for start in 0..total {
+                    if visited[start] {
+                        continue;
+                    }
+                    let target = bm.tiles()[start];
+                    let mut queue = VecDeque::new();
+                    let mut size = 0_usize;
+                    visited[start] = true;
+                    queue.push_back(start);
+
+                    while let Some(idx) = queue.pop_front() {
+                        size += 1;
+                        let x = idx % bm.width();
+                        let y = idx / bm.width();
+                        let neighbors = [
+                            x.checked_sub(1).map(|nx| y * bm.width() + nx),
+                            (x + 1 < bm.width()).then_some(y * bm.width() + x + 1),
+                            y.checked_sub(1).map(|ny| ny * bm.width() + x),
+                            (y + 1 < bm.height()).then_some((y + 1) * bm.width() + x),
+                        ];
+                        for n_idx in neighbors.into_iter().flatten() {
+                            if !visited[n_idx] && bm.tiles()[n_idx] == target {
+                                visited[n_idx] = true;
+                                queue.push_back(n_idx);
+                            }
+                        }
+                    }
+
+                    assert!(
+                        size >= min_area,
+                        "seed={seed}, biome_count={biome_count}: found small {target:?} region of {size} tiles (< {min_area})"
+                    );
+                }
+            }
+        }
     }
 }

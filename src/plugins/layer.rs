@@ -197,8 +197,11 @@ fn debug_dump_tiles_around_player(
 
     let water_layer = layer_stack
         .as_ref()
-        .and_then(|stack| (stack.get_num_layers() >= 3).then(|| stack.get_layer_at_level(1)))
-        .flatten();
+        .and_then(|stack| {
+            (0..stack.get_num_layers())
+                .filter_map(|i| stack.get_layer_at_level(i))
+                .find(|layer| layer.texture_path() == "tiles/watergrass.png")
+        });
 
     let mut lines = Vec::new();
     for dy in (-3_isize..=3).rev() {
@@ -335,6 +338,8 @@ fn setup_rendering_of_layers(
             _ => WorldLayer::GroundDecoration2,
         };
 
+        let z = layer.z_override().unwrap_or_else(|| tilemap_layer.base_z());
+
         commands.entity(tilemap_entity).insert((
             tilemap_layer,
             TilemapBundle {
@@ -345,7 +350,7 @@ fn setup_rendering_of_layers(
                 texture: TilemapTexture::Single(tilemap_texture),
                 tile_size,
                 anchor: TilemapAnchor::Center,
-                transform: Transform::from_xyz(0.0, 0.0, tilemap_layer.base_z()),
+                transform: Transform::from_xyz(0.0, 0.0, z),
                 ..Default::default()
             },
         ));
@@ -420,6 +425,17 @@ impl From<GroundTileType> for u32 {
     }
 }
 
+impl GroundTileType {
+    /// Converts this `6×6` combined-sheet index into the matching `3×6` index for
+    /// `tiles/prairie.png` (left half) or `tiles/badlands.png` (right half).
+    pub fn to_single_sheet_index(&self) -> u32 {
+        let idx = self.clone() as u32;
+        let row = idx / 6;
+        let col = (idx % 6) % 3;
+        row * 3 + col
+    }
+}
+
 /// Tile indices in the 3x6 `tiles/watergrass.png` shoreline tilesheet.
 #[repr(u32)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -448,6 +464,36 @@ impl From<WaterShoreTile> for u32 {
     }
 }
 
+/// Tile indices in the 12x10 elevated terrain tilesheets (`tiles/elevated-prairie.png`,
+/// `tiles/elevated-woodland.png`, and `tiles/elevated-badlands.png`).
+#[repr(u32)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ElevatedTile {
+    TopLeft = 5,
+    Top = 6,
+    TopRight = 7,
+    Left = 17,
+    Center = 18,
+    Right = 19,
+    BottomLeft = 29,
+    Bottom = 30,
+    BottomRight = 31,
+    CliffLeft = 41,
+    CliffCenter = 42,
+    CliffRight = 43,
+    CliffBaseLeft = 53,
+    CliffBaseCenter = 54,
+    CliffBaseRight = 55,
+    InnerTopLeft = 108,
+    InnerTopRight = 109,
+}
+
+impl From<ElevatedTile> for u32 {
+    fn from(val: ElevatedTile) -> Self {
+        val as u32
+    }
+}
+
 /// A layer that can be rendered to the screen.
 #[derive(Clone)]
 pub struct Layer {
@@ -457,10 +503,11 @@ pub struct Layer {
     raw_indices: Option<Vec<Vec<Option<u32>>>>,
     default_tile: Option<GroundTileType>,
     texture_path: String,
+    z_override: Option<f32>,
 }
 
 impl Layer {
-    /// Initialize an empty `Layer` with a specified width and height using `tiles/ground.png`.
+    /// Initialize an empty `Layer` with a specified width and height using `tiles/prairie.png`.
     pub fn new(width: usize, height: usize) -> Self {
         let tiles: Vec<Vec<Option<GroundTileType>>> = vec![vec![None; height]; width];
 
@@ -469,7 +516,8 @@ impl Layer {
             tiles,
             raw_indices: None,
             default_tile: None,
-            texture_path: String::from("tiles/ground.png"),
+            texture_path: String::from("tiles/prairie.png"),
+            z_override: None,
         }
     }
 
@@ -481,7 +529,19 @@ impl Layer {
             raw_indices: Some(vec![vec![None; height]; width]),
             default_tile: None,
             texture_path: texture_path.into(),
+            z_override: None,
         }
+    }
+
+    /// Sets an explicit Z coordinate for rendering this layer.
+    pub fn with_z(mut self, z: f32) -> Self {
+        self.z_override = Some(z);
+        self
+    }
+
+    /// Returns the explicit Z override if one was configured for this layer.
+    pub fn z_override(&self) -> Option<f32> {
+        self.z_override
     }
 
     pub fn new_from_base_tile(width: usize, height: usize, base_tile: GroundTileType) -> Self {
@@ -501,7 +561,8 @@ impl Layer {
             raw_indices: None,
             layer_size: (width, height),
             default_tile: Some(base_tile),
-            texture_path: String::from("tiles/ground.png"),
+            texture_path: String::from("tiles/prairie.png"),
+            z_override: None,
         }
     }
 
@@ -529,6 +590,11 @@ impl Layer {
     pub fn get_tile_index_at(&self, x: usize, y: usize) -> Option<u32> {
         if let Some(raw) = &self.raw_indices {
             return raw.get(x).and_then(|row| row.get(y)).copied().flatten();
+        }
+        if self.texture_path == "tiles/prairie.png" || self.texture_path == "tiles/badlands.png" {
+            return self
+                .get_tile_type_at(x, y)
+                .map(|t| t.to_single_sheet_index());
         }
         self.get_tile_type_at(x, y).map(u32::from)
     }
@@ -594,22 +660,61 @@ impl LayerStack {
 #[derive(Clone)]
 pub struct GroundLayerBuilder {
     ground_layer: Layer,
+    badlands_ground_layer: Layer,
+    has_badlands_ground: bool,
+    woodland_ground_layer: Layer,
+    has_woodland_ground: bool,
     water_layer: Layer,
     has_water_layer: bool,
     ground_decoration_layer: Layer,
+    badlands_decoration_layer: Layer,
+    has_badlands_decoration: bool,
+    elevated_prairie_layer: Layer,
+    has_elevated_prairie: bool,
+    elevated_woodland_layer: Layer,
+    has_elevated_woodland: bool,
+    elevated_badlands_layer: Layer,
+    has_elevated_badlands: bool,
     edge_map: HashMap<(GroundTileType, EdgeDirection), GroundTileType>,
 }
 
 impl GroundLayerBuilder {
     pub fn new(width: usize, height: usize, base_type: GroundTileType) -> Self {
-        let ground_layer = Layer::new_from_base_tile(width, height, base_type);
-        let water_layer = Layer::new_raw(width, height, "tiles/watergrass.png");
-        let ground_decoration_layer = Layer::new(width, height);
+        let ground_layer = Layer::new_from_base_tile(width, height, base_type)
+            .with_z(WorldLayer::Ground.base_z());
+        let badlands_ground_layer = Layer::new_raw(width, height, "tiles/badlands.png")
+            .with_z(WorldLayer::Ground.base_z() + 0.5);
+        let woodland_ground_layer = Layer::new_raw(width, height, "tiles/ground_woodland.png")
+            .with_z(WorldLayer::Ground.base_z() + 1.0);
+        let water_layer = Layer::new_raw(width, height, "tiles/watergrass.png")
+            .with_z(WorldLayer::GroundDecoration1.base_z());
+        let ground_decoration_layer =
+            Layer::new(width, height).with_z(WorldLayer::Foundation.base_z());
+        let badlands_decoration_layer = Layer::new_raw(width, height, "tiles/badlands.png")
+            .with_z(WorldLayer::Foundation.base_z() + 1.0);
+        let elevated_prairie_layer = Layer::new_raw(width, height, "tiles/elevated-prairie.png")
+            .with_z(WorldLayer::Foundation.base_z() + 10.0);
+        let elevated_woodland_layer = Layer::new_raw(width, height, "tiles/elevated-woodland.png")
+            .with_z(WorldLayer::Foundation.base_z() + 11.0);
+        let elevated_badlands_layer = Layer::new_raw(width, height, "tiles/elevated-badlands.png")
+            .with_z(WorldLayer::Foundation.base_z() + 12.0);
         GroundLayerBuilder {
             ground_layer,
+            badlands_ground_layer,
+            has_badlands_ground: false,
+            woodland_ground_layer,
+            has_woodland_ground: false,
             water_layer,
             has_water_layer: false,
             ground_decoration_layer,
+            badlands_decoration_layer,
+            has_badlands_decoration: false,
+            elevated_prairie_layer,
+            has_elevated_prairie: false,
+            elevated_woodland_layer,
+            has_elevated_woodland: false,
+            elevated_badlands_layer,
+            has_elevated_badlands: false,
             edge_map: HashMap::new(),
         }
     }
@@ -701,7 +806,106 @@ impl GroundLayerBuilder {
                     }
                     (Biome::Badlands, Elevation::Hill) => GroundTileType::RockyDirtAlternate3,
                 };
-                self.ground_layer.set_tile_type_at(x, y, ground_tile);
+                self.ground_layer.set_tile_type_at(x, y, ground_tile.clone());
+                match effective_biome {
+                    Biome::Badlands => {
+                        self.badlands_ground_layer
+                            .set_tile_index_at(x, y, ground_tile.to_single_sheet_index());
+                        self.has_badlands_ground = true;
+                    }
+                    Biome::Woodland => {
+                        self.woodland_ground_layer
+                            .set_tile_index_at(x, y, ground_tile.into());
+                        self.has_woodland_ground = true;
+                    }
+                    Biome::Prairie => {}
+                }
+
+                if elev == Elevation::Hill {
+                    let is_hill = |tx: isize, ty: isize| -> bool {
+                        if tx < 0 || ty < 0 || tx >= width as isize || ty >= height as isize {
+                            return false;
+                        }
+                        elevation_map.get(tx as usize, ty as usize) == Some(Elevation::Hill)
+                    };
+
+                    let ix = x as isize;
+                    let iy = y as isize;
+                    let n = is_hill(ix, iy + 1);
+                    let s = is_hill(ix, iy - 1);
+                    let w = is_hill(ix - 1, iy);
+                    let e = is_hill(ix + 1, iy);
+                    let nw = is_hill(ix - 1, iy + 1);
+                    let ne = is_hill(ix + 1, iy + 1);
+                    let sw = is_hill(ix - 1, iy - 1);
+                    let se = is_hill(ix + 1, iy - 1);
+                    let nw2 = is_hill(ix - 1, iy + 2);
+                    let ne2 = is_hill(ix + 1, iy + 2);
+
+                    let top_tile = if !n && !w {
+                        ElevatedTile::TopLeft
+                    } else if !n && !e {
+                        ElevatedTile::TopRight
+                    } else if !n {
+                        ElevatedTile::Top
+                    } else if !s && !w && !nw && !nw2 {
+                        ElevatedTile::BottomLeft
+                    } else if !s && !e && !ne && !ne2 {
+                        ElevatedTile::BottomRight
+                    } else if !s {
+                        ElevatedTile::Bottom
+                    } else if !w && !nw {
+                        ElevatedTile::Left
+                    } else if !e && !ne {
+                        ElevatedTile::Right
+                    } else if !nw {
+                        ElevatedTile::InnerTopLeft
+                    } else if !ne {
+                        ElevatedTile::InnerTopRight
+                    } else {
+                        ElevatedTile::Center
+                    };
+
+                    let (elev_layer, flag) = match effective_biome {
+                        Biome::Prairie => (
+                            &mut self.elevated_prairie_layer,
+                            &mut self.has_elevated_prairie,
+                        ),
+                        Biome::Woodland => (
+                            &mut self.elevated_woodland_layer,
+                            &mut self.has_elevated_woodland,
+                        ),
+                        Biome::Badlands => (
+                            &mut self.elevated_badlands_layer,
+                            &mut self.has_elevated_badlands,
+                        ),
+                    };
+                    elev_layer.set_tile_index_at(x, y, top_tile.into());
+                    *flag = true;
+
+                    // Render the vertical cliff face and base shadow immediately south of hill edges.
+                    if !s && y > 0 && elevation_map.get(x, y - 1) == Some(Elevation::Flat) {
+                        let cliff_tile = if !w && !nw && !sw && !nw2 {
+                            ElevatedTile::CliffLeft
+                        } else if !e && !ne && !se && !ne2 {
+                            ElevatedTile::CliffRight
+                        } else {
+                            ElevatedTile::CliffCenter
+                        };
+                        elev_layer.set_tile_index_at(x, y - 1, cliff_tile.into());
+
+                        if y > 1 && elevation_map.get(x, y - 2) == Some(Elevation::Flat) {
+                            let base_tile = if !w && !nw && !sw && !nw2 {
+                                ElevatedTile::CliffBaseLeft
+                            } else if !e && !ne && !se && !ne2 {
+                                ElevatedTile::CliffBaseRight
+                            } else {
+                                ElevatedTile::CliffBaseCenter
+                            };
+                            elev_layer.set_tile_index_at(x, y - 2, base_tile.into());
+                        }
+                    }
+                }
 
                 if elev == Elevation::Water {
                     // Never float map-border grass edges on top of impassable water tiles.
@@ -801,7 +1005,9 @@ impl GroundLayerBuilder {
                         if let Some(edge_tile) = transition {
                             // Preserve existing map-border edge tiles on the outermost ring.
                             if self.ground_decoration_layer.get_tile_type_at(x, y).is_none() {
-                                self.ground_decoration_layer.set_tile_type_at(x, y, edge_tile);
+                                self.badlands_decoration_layer
+                                    .set_tile_index_at(x, y, edge_tile.to_single_sheet_index());
+                                self.has_badlands_decoration = true;
                             }
                         }
                     }
@@ -1078,19 +1284,32 @@ impl GroundLayerBuilder {
     //     self.clone()
     // }
 
+    /// Returns the ordered list of populated tilemap layers for rendering.
     pub fn build(&self) -> Vec<Layer> {
+        let mut layers = vec![self.ground_layer.clone()];
         if self.has_water_layer {
-            vec![
-                self.ground_layer.clone(),
-                self.water_layer.clone(),
-                self.ground_decoration_layer.clone(),
-            ]
-        } else {
-            vec![
-                self.ground_layer.clone(),
-                self.ground_decoration_layer.clone(),
-            ]
+            layers.push(self.water_layer.clone());
         }
+        layers.push(self.ground_decoration_layer.clone());
+        if self.has_badlands_ground {
+            layers.push(self.badlands_ground_layer.clone());
+        }
+        if self.has_badlands_decoration {
+            layers.push(self.badlands_decoration_layer.clone());
+        }
+        if self.has_woodland_ground {
+            layers.push(self.woodland_ground_layer.clone());
+        }
+        if self.has_elevated_prairie {
+            layers.push(self.elevated_prairie_layer.clone());
+        }
+        if self.has_elevated_woodland {
+            layers.push(self.elevated_woodland_layer.clone());
+        }
+        if self.has_elevated_badlands {
+            layers.push(self.elevated_badlands_layer.clone());
+        }
+        layers
     }
 }
 
@@ -1254,7 +1473,7 @@ mod tests {
             .apply_biomes_and_elevation(&elev, &biomes, &mut rng)
             .build();
 
-        assert_eq!(layers.len(), 3);
+        assert!(layers.len() >= 3);
         let water_layer = &layers[1];
         assert_eq!(water_layer.texture_path(), "tiles/watergrass.png");
         // Center of 3x3 lake is (5, 5)
@@ -1335,5 +1554,125 @@ mod tests {
         elev.resolve_water_pinches();
         // NW of (2, 2) is (1, 3), which should be widened to Water so (2, 2) only has SE land.
         assert_eq!(elev.get(1, 3), Some(Elevation::Water));
+    }
+
+    #[test]
+    fn elevated_hills_render_biome_specific_tilesheets() {
+        let params = WorldGenParams {
+            seed: 42,
+            world_size: WorldSize::Custom {
+                width: 12,
+                height: 12,
+            },
+            biome_count: 3,
+            ..Default::default()
+        };
+        let (w, h) = params.dimensions();
+        let hm = HeightMap::from_raw(w, h, vec![0.5; w * h]);
+        let mut elev = ElevationMap::from_height_map_with_densities(&hm, 0.0, 0.0, 0);
+        // 3x3 hill plateau at x=4..=6, y=5..=7
+        for y in 5..=7 {
+            for x in 4..=6 {
+                elev.set(x, y, Elevation::Hill);
+            }
+        }
+        let biomes = BiomeMap::generate(&hm, &params);
+        let mut rng = params.create_rng();
+
+        let layers = GroundLayerBuilder::new(w, h, GroundTileType::Grass)
+            .apply_biomes_and_elevation(&elev, &biomes, &mut rng)
+            .build();
+
+        let elevated_layers: Vec<&Layer> = layers
+            .iter()
+            .filter(|l| {
+                matches!(
+                    l.texture_path(),
+                    "tiles/elevated-prairie.png" | "tiles/elevated-woodland.png" | "tiles/elevated-badlands.png"
+                )
+            })
+            .collect();
+        assert!(!elevated_layers.is_empty());
+
+        // Center of the 3x3 hill (5, 6) must have ElevatedTile::Center in one of the elevated layers.
+        let has_center = elevated_layers
+            .iter()
+            .any(|l| l.get_tile_index_at(5, 6) == Some(ElevatedTile::Center as u32));
+        assert!(has_center);
+
+        // Southern cliff face below (5, 5) at (5, 4) must have ElevatedTile::CliffCenter.
+        let has_cliff = elevated_layers
+            .iter()
+            .any(|l| l.get_tile_index_at(5, 4) == Some(ElevatedTile::CliffCenter as u32));
+        assert!(has_cliff);
+    }
+
+    #[test]
+    fn all_three_biomes_render_their_own_elevated_tilesheets() {
+        let params = WorldGenParams {
+            seed: 42,
+            world_size: WorldSize::Custom {
+                width: 30,
+                height: 30,
+            },
+            biome_count: 3,
+            ..Default::default()
+        };
+        let (w, h) = params.dimensions();
+        let hm = HeightMap::from_raw(w, h, vec![0.5; w * h]);
+        let biomes = BiomeMap::generate(&hm, &params);
+        let mut elev = ElevationMap::from_height_map_with_densities(&hm, 0.0, 0.0, 0);
+
+        // Find a 3x3 interior anchor inside each of the three biomes and place a 3x3 hill there.
+        let mut anchors = Vec::new();
+        for target in [Biome::Prairie, Biome::Woodland, Biome::Badlands] {
+            let mut found = None;
+            'search: for cy in 3..(h - 3) {
+                for cx in 3..(w - 3) {
+                    let all_match = (cy - 2..=cy + 1).all(|y| {
+                        (cx - 1..=cx + 1).all(|x| biomes.get(x, y) == Some(target))
+                    });
+                    if all_match {
+                        found = Some((cx, cy));
+                        break 'search;
+                    }
+                }
+            }
+            let (cx, cy) = found.expect("expected contiguous block for each biome");
+            for y in (cy - 1)..=(cy + 1) {
+                for x in (cx - 1)..=(cx + 1) {
+                    elev.set(x, y, Elevation::Hill);
+                }
+            }
+            anchors.push((target, cx, cy));
+        }
+
+        let mut rng = params.create_rng();
+        let layers = GroundLayerBuilder::new(w, h, GroundTileType::Grass)
+            .apply_biomes_and_elevation(&elev, &biomes, &mut rng)
+            .build();
+
+        for (biome, cx, cy) in anchors {
+            let expected_path = match biome {
+                Biome::Prairie => "tiles/elevated-prairie.png",
+                Biome::Woodland => "tiles/elevated-woodland.png",
+                Biome::Badlands => "tiles/elevated-badlands.png",
+            };
+            let layer = layers
+                .iter()
+                .find(|l| l.texture_path() == expected_path)
+                .unwrap_or_else(|| panic!("missing elevated layer {expected_path}"));
+
+            assert_eq!(
+                layer.get_tile_index_at(cx, cy),
+                Some(ElevatedTile::Center as u32),
+                "expected Center tile for {biome:?}"
+            );
+            assert_eq!(
+                layer.get_tile_index_at(cx, cy - 2),
+                Some(ElevatedTile::CliffCenter as u32),
+                "expected CliffCenter tile for {biome:?}"
+            );
+        }
     }
 }

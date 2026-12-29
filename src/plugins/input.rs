@@ -161,13 +161,82 @@ fn collides_with_solid(
     })
 }
 
-/// Returns `true` if tile `(tx, ty)` is impassable ([`Elevation::Water`]).
-fn is_impassable_tile(elevation_map: &ElevationMap, tx: usize, ty: usize) -> bool {
-    elevation_map.get(tx, ty) == Some(Elevation::Water)
+/// Checks whether `player_min..player_max` overlaps the solid bounds of tile `(tx, ty)`
+/// ([`Elevation::Water`] or [`Elevation::Hill`]), checking the hill-top box and any
+/// south-facing cliff-face box separately so cliff walls stay full-width at inner turns.
+fn tile_overlaps_collider(
+    elevation_map: &ElevationMap,
+    world_coords: &WorldCoordinates,
+    tx: usize,
+    ty: usize,
+    player_min: Vec2,
+    player_max: Vec2,
+) -> bool {
+    let Some(elev) = elevation_map.get(tx, ty) else {
+        return false;
+    };
+    let center = world_coords.tile_to_world_center(tx, ty, TILE_MAP_TILE_WIDTH, TILE_MAP_TILE_HEIGHT);
+    let half_w = TILE_MAP_TILE_WIDTH * 0.5;
+    let half_h = TILE_MAP_TILE_HEIGHT * 0.5;
+    let tile_min_x = center.x - half_w;
+    let tile_max_x = center.x + half_w;
+    let tile_min_y = center.y - half_h;
+    let tile_max_y = center.y + half_h;
+
+    let overlaps = |b_min: Vec2, b_max: Vec2| -> bool {
+        player_max.x > b_min.x
+            && player_min.x < b_max.x
+            && player_max.y > b_min.y
+            && player_min.y < b_max.y
+    };
+
+    match elev {
+        Elevation::Flat => false,
+        Elevation::Water => overlaps(Vec2::new(tile_min_x, tile_min_y), Vec2::new(tile_max_x, tile_max_y)),
+        Elevation::Hill => {
+            let is_hill = |x: isize, y: isize| -> bool {
+                x >= 0
+                    && y >= 0
+                    && elevation_map.get(x as usize, y as usize) == Some(Elevation::Hill)
+            };
+            let ix = tx as isize;
+            let iy = ty as isize;
+            let n = is_hill(ix, iy + 1);
+            let s = is_hill(ix, iy - 1);
+            let w = is_hill(ix - 1, iy);
+            let e = is_hill(ix + 1, iy);
+            let nw = is_hill(ix - 1, iy + 1);
+            let ne = is_hill(ix + 1, iy + 1);
+
+            let left_inset = if w { 0.0 } else { 15.0 };
+            let right_inset = if e { 0.0 } else { 16.0 };
+            let top_inset = if n { 0.0 } else { 16.0 };
+
+            if overlaps(
+                Vec2::new(tile_min_x + left_inset, tile_min_y),
+                Vec2::new(tile_max_x - right_inset, tile_max_y - top_inset),
+            ) {
+                return true;
+            }
+
+            if !s && ty > 0 {
+                let cliff_left_inset = if !w && !nw { 15.0 } else { 0.0 };
+                let cliff_right_inset = if !e && !ne { 16.0 } else { 0.0 };
+                if overlaps(
+                    Vec2::new(tile_min_x + cliff_left_inset, tile_min_y - TILE_MAP_TILE_HEIGHT),
+                    Vec2::new(tile_max_x - cliff_right_inset, tile_min_y),
+                ) {
+                    return true;
+                }
+            }
+
+            false
+        }
+    }
 }
 
 /// Returns `true` if placing `player_collider` at `candidate_pos` overlaps any impassable tile
-/// ([`Elevation::Water`]) or extends outside [`WorldCoordinates`].
+/// ([`Elevation::Water`], [`Elevation::Hill`], or cliff face) or extends outside [`WorldCoordinates`].
 fn collides_with_impassable_tile(
     candidate_pos: Vec2,
     player_collider: &Collider,
@@ -192,9 +261,12 @@ fn collides_with_impassable_tile(
         return true;
     };
 
-    for ty in min_ty..=max_ty {
+    // Expand by 1 tile north so south-facing cliff faces extending below a Hill tile are checked.
+    let search_max_ty = (max_ty + 1).min(elevation_map.height().saturating_sub(1));
+
+    for ty in min_ty..=search_max_ty {
         for tx in min_tx..=max_tx {
-            if is_impassable_tile(elevation_map, tx, ty) {
+            if tile_overlaps_collider(elevation_map, world_coords, tx, ty, min_corner, max_corner) {
                 return true;
             }
         }
@@ -643,6 +715,83 @@ mod tests {
             pos.y,
             start_pos.y + 6.0,
             "North movement along Flat shoreline should still slide"
+        );
+    }
+
+    #[test]
+    fn apply_player_movement_blocks_hills_and_cliff_faces() {
+        use crate::resources::elevation::HeightMap;
+
+        let mut world = World::new();
+        let coords = WorldCoordinates::new(TILE_MAP_TILE_WIDTH, TILE_MAP_TILE_HEIGHT, 5, 5);
+        // Start at (2, 1), two tiles south of Hill at (2, 3); tile (2, 2) is the cliff face.
+        let start_pos = coords.tile_to_world_center(2, 1, TILE_MAP_TILE_WIDTH, TILE_MAP_TILE_HEIGHT);
+        world.insert_resource(coords);
+
+        let hm = HeightMap::from_raw(5, 5, vec![0.5; 25]);
+        let mut elev = ElevationMap::from_height_map_with_densities(&hm, 0.0, 0.0, 0);
+        elev.set(2, 3, Elevation::Hill);
+        world.insert_resource(elev);
+
+        world.insert_resource(PlayerMovementFrame {
+            delta: Vec2::new(4.0, 24.0),
+            is_moving: true,
+            is_running: false,
+            ..default()
+        });
+
+        let player = spawn_test_player(&mut world, start_pos.extend(0.0), Direction::North);
+        world.get_mut::<Collider>(player).unwrap().offset = Vec2::ZERO;
+
+        world.run_system_once(apply_player_movement).unwrap();
+
+        let pos = world.get::<Transform>(player).unwrap().translation;
+        assert_eq!(
+            pos.x,
+            start_pos.x + 4.0,
+            "East movement along Flat ground should still slide"
+        );
+        assert_eq!(
+            pos.y, start_pos.y,
+            "North movement into the cliff face tile below Elevation::Hill should be blocked"
+        );
+    }
+
+    #[test]
+    fn apply_player_movement_allows_walking_up_to_inset_west_hill_rim() {
+        use crate::resources::elevation::HeightMap;
+
+        let mut world = World::new();
+        let coords = WorldCoordinates::new(TILE_MAP_TILE_WIDTH, TILE_MAP_TILE_HEIGHT, 4, 4);
+        // Player at (1, 1), Hill at (2, 1) whose visible left rim is inset +15px inside tile (2, 1).
+        let start_pos = coords.tile_to_world_center(1, 1, TILE_MAP_TILE_WIDTH, TILE_MAP_TILE_HEIGHT);
+        world.insert_resource(coords);
+
+        let hm = HeightMap::from_raw(4, 4, vec![0.5; 16]);
+        let mut elev = ElevationMap::from_height_map_with_densities(&hm, 0.0, 0.0, 0);
+        elev.set(2, 1, Elevation::Hill);
+        elev.set(2, 2, Elevation::Hill);
+        world.insert_resource(elev);
+
+        // Move east by 10px: player right edge enters the flat left 15px margin of tile (2, 1)
+        // and should NOT be blocked yet.
+        world.insert_resource(PlayerMovementFrame {
+            delta: Vec2::new(10.0, 0.0),
+            is_moving: true,
+            is_running: false,
+            ..default()
+        });
+
+        let player = spawn_test_player(&mut world, start_pos.extend(0.0), Direction::East);
+        world.get_mut::<Collider>(player).unwrap().offset = Vec2::ZERO;
+
+        world.run_system_once(apply_player_movement).unwrap();
+
+        let pos = world.get::<Transform>(player).unwrap().translation;
+        assert_eq!(
+            pos.x,
+            start_pos.x + 10.0,
+            "Player should be able to walk up to the +15px inset west cliff rim"
         );
     }
 }

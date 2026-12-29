@@ -290,6 +290,11 @@ impl ElevationMap {
             }
         }
 
+        if hill_fraction > 0.0 && hill_fraction < 1.0 {
+            map.smooth_hills();
+            map.resolve_hill_pinches();
+        }
+
         map
     }
 
@@ -411,6 +416,95 @@ impl ElevationMap {
         }
         for (ax, ay) in additions {
             self.set(ax, ay, Elevation::Water);
+        }
+    }
+
+    /// Smooths hill plateaus so there are no 1-tile-wide hill spikes or isolated pinholes.
+    pub fn smooth_hills(&mut self) {
+        if self.width < 3 || self.height < 3 {
+            return;
+        }
+        for _ in 0..3 {
+            let mut next = self.tiles.clone();
+            let mut changed = false;
+            for y in 0..self.height {
+                for x in 0..self.width {
+                    let idx = y * self.width + x;
+                    let current = self.tiles[idx];
+                    if current == Elevation::Water {
+                        continue;
+                    }
+
+                    let n = y + 1 < self.height
+                        && self.tiles[(y + 1) * self.width + x] == Elevation::Hill;
+                    let s = y > 0 && self.tiles[(y - 1) * self.width + x] == Elevation::Hill;
+                    let w = x > 0 && self.tiles[y * self.width + (x - 1)] == Elevation::Hill;
+                    let e = x + 1 < self.width
+                        && self.tiles[y * self.width + (x + 1)] == Elevation::Hill;
+                    let hill_neighbors = n as u8 + s as u8 + w as u8 + e as u8;
+
+                    if current == Elevation::Hill
+                        && ((!n && !s) || (!w && !e) || hill_neighbors <= 1)
+                    {
+                        next[idx] = Elevation::Flat;
+                        changed = true;
+                    } else if current == Elevation::Flat && hill_neighbors >= 3 {
+                        next[idx] = Elevation::Hill;
+                        changed = true;
+                    }
+                }
+            }
+            self.tiles = next;
+            if !changed {
+                break;
+            }
+        }
+    }
+
+    /// Eliminates diagonal `Hill` pinches where two `Hill` tiles touch only at a corner
+    /// across `Flat` tiles, ensuring continuous cliff edges.
+    pub fn resolve_hill_pinches(&mut self) {
+        if self.width < 2 || self.height < 2 {
+            return;
+        }
+        loop {
+            let mut changed = false;
+            for y in 0..self.height - 1 {
+                for x in 0..self.width - 1 {
+                    let bl_idx = y * self.width + x;
+                    let br_idx = y * self.width + (x + 1);
+                    let tl_idx = (y + 1) * self.width + x;
+                    let tr_idx = (y + 1) * self.width + (x + 1);
+
+                    let bl = self.tiles[bl_idx] == Elevation::Hill;
+                    let br = self.tiles[br_idx] == Elevation::Hill;
+                    let tl = self.tiles[tl_idx] == Elevation::Hill;
+                    let tr = self.tiles[tr_idx] == Elevation::Hill;
+
+                    if bl && tr && !br && !tl {
+                        if self.tiles[tl_idx] == Elevation::Flat {
+                            self.tiles[tl_idx] = Elevation::Hill;
+                        } else if self.tiles[br_idx] == Elevation::Flat {
+                            self.tiles[br_idx] = Elevation::Hill;
+                        } else {
+                            self.tiles[bl_idx] = Elevation::Flat;
+                        }
+                        changed = true;
+                    } else if br && tl && !bl && !tr {
+                        if self.tiles[tr_idx] == Elevation::Flat {
+                            self.tiles[tr_idx] = Elevation::Hill;
+                        } else if self.tiles[bl_idx] == Elevation::Flat {
+                            self.tiles[bl_idx] = Elevation::Hill;
+                        } else {
+                            self.tiles[br_idx] = Elevation::Flat;
+                        }
+                        changed = true;
+                    }
+                }
+            }
+            if !changed {
+                break;
+            }
         }
     }
 
