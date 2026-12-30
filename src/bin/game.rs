@@ -1,5 +1,11 @@
 use std::time::Duration;
 
+use bevy::{
+    prelude::*,
+    tasks::{block_on, futures_lite::future, AsyncComputeTaskPool, Task},
+    window::WindowPlugin,
+};
+use clap::Parser;
 use settle_town::entities::EntityAssetPlugin;
 use settle_town::systems::aabb_rendering::{draw_collider_aabbs, toggle_aabb_rendering};
 use settle_town::{
@@ -18,6 +24,7 @@ use settle_town::{
         biomes::BiomeMap,
         config::{KeyMapping, SettleTownConfig, SettleTownKeyboardMapping},
         elevation::{ElevationMap, HeightMap},
+        props::WorldPropPlacements,
         rivers::carve_rivers,
         world::{PlayerSpawn, WorldCoordinates},
         world_gen::WorldGenParams,
@@ -25,20 +32,14 @@ use settle_town::{
     states::game_states::{GameState, LoadingState},
     systems::keyboard_input::handle_key,
 };
-use bevy::{
-    prelude::*,
-    tasks::{block_on, futures_lite::future, AsyncComputeTaskPool, Task},
-    window::WindowPlugin,
-};
-use clap::Parser;
 
+/// Command-line arguments for the SettleTown game binary.
 #[derive(Parser, Debug)]
 #[command(
-    author = "Quadribasic Companies, LLC",
-    version = "0.1.0",
-    about = "SettleTown",
-    long_about = "SettleTown is a game about settling a town based in the mythological American \
-                  Old West. It is a work in progress and not all features are available yet."
+    author,
+    version,
+    about = env!("CARGO_PKG_NAME"),
+    long_about = env!("CARGO_PKG_DESCRIPTION")
 )]
 struct Args {
     /// Add the base configuration file (if it hasn't been added already)
@@ -50,7 +51,7 @@ struct Args {
     #[arg(long)]
     overwrite_config_file_with_default: bool,
 
-    /// World generation seed (defaults to `WorldGenParams::default().seed`).
+    /// World generation seed (uses the built-in default seed when omitted).
     #[arg(long)]
     seed: Option<u64>,
 }
@@ -262,13 +263,26 @@ fn create_game_world(
                 .build(),
         );
 
-        info!("World creation complete");
+        let prop_placements = WorldPropPlacements::generate(
+            &elevation_map,
+            &biome_map,
+            &world_coords,
+            &player_spawn,
+            &params,
+            TILE_MAP_TILE_WIDTH,
+            TILE_MAP_TILE_HEIGHT,
+        );
+        info!(
+            "World creation complete ({} static props placed)",
+            prop_placements.len()
+        );
         GeneratedWorld {
             layer_stack,
             height_map,
             elevation_map,
             biome_map,
             player_spawn,
+            prop_placements,
         }
     });
 
@@ -288,6 +302,7 @@ fn poll_layer_stack_task(
         commands.insert_resource(generated.elevation_map);
         commands.insert_resource(generated.biome_map);
         commands.insert_resource(generated.player_spawn);
+        commands.insert_resource(generated.prop_placements);
         next_state.set(LoadingState::ReticulatingSplines);
     }
 }

@@ -2,6 +2,8 @@
 name = "SettleTown"
 version = "0.0.1"
 edition = "2021"
+authors = ["Quadribasic Companies, LLC"]
+description = "SettleTown is a game about settling a town based in the mythological American Old West. It is a work in progress and not all features are available yet."
 
 [lib]
 name = "settle_town"

@@ -28,6 +28,7 @@ use crate::{
     resources::{
         biomes::{Biome, BiomeMap},
         elevation::{Elevation, ElevationMap, HeightMap},
+        props::WorldPropPlacements,
         world::{PlayerSpawn, WorldCoordinates},
         world_gen::WorldGenParams,
     },
@@ -78,65 +79,27 @@ struct PendingEntity {
     layer: WorldLayer,
 }
 
-fn spawn_starter_entities(mut commands: Commands, asset_server: Res<AssetServer>) {
-    let starter_placements: &[(&str, Vec2, WorldLayer)] = &[
-        // Trees (test tall canopy Y-sorting + trunk blocking)
-        (
-            "sprites/static/world/deciduous-tree-1.entity.json",
-            Vec2::new(160.0, 64.0),
-            WorldLayer::Entity,
-        ),
-        (
-            "sprites/static/world/deciduous-tree-1.entity.json",
-            Vec2::new(-180.0, 120.0),
-            WorldLayer::Entity,
-        ),
-        (
-            "sprites/static/world/pine-tree-1.entity.json",
-            Vec2::new(-140.0, -96.0),
-            WorldLayer::Entity,
-        ),
-        // Boulder (test wide low obstacle + diagonal wall-sliding)
-        (
-            "sprites/static/world/boulder-1.entity.json",
-            Vec2::new(112.0, -96.0),
-            WorldLayer::Entity,
-        ),
-        // Row of fence posts (test tight repeated colliders + Y-sorting)
-        (
-            "sprites/static/world/fence-post-1.entity.json",
-            Vec2::new(-48.0, 144.0),
-            WorldLayer::Entity,
-        ),
-        (
-            "sprites/static/world/fence-post-1.entity.json",
-            Vec2::new(0.0, 144.0),
-            WorldLayer::Entity,
-        ),
-        (
-            "sprites/static/world/fence-post-1.entity.json",
-            Vec2::new(48.0, 144.0),
-            WorldLayer::Entity,
-        ),
-        // Non-blocking ground decorations (collider: null, lower layer)
-        (
-            "sprites/static/world/wildflower-patch-1.entity.json",
-            Vec2::new(64.0, -24.0),
-            WorldLayer::GroundDecoration2,
-        ),
-        (
-            "sprites/static/world/wildflower-patch-1.entity.json",
-            Vec2::new(-72.0, 40.0),
-            WorldLayer::GroundDecoration2,
-        ),
-    ];
+/// Queues procedural static world props from [`WorldPropPlacements`] as [`PendingEntity`]
+/// records so [`hydrate_spawned_entities`] can attach sprites, colliders, and Y-sorted Z values.
+fn spawn_world_props(
+    mut commands: Commands,
+    asset_server: Res<AssetServer>,
+    prop_placements: Option<Res<WorldPropPlacements>>,
+) {
+    let Some(prop_placements) = prop_placements else {
+        return;
+    };
 
-    for &(path, position, layer) in starter_placements {
-        let handle: Handle<EntityDefinition> = asset_server.load(path);
+    let mut handles: HashMap<&'static str, Handle<EntityDefinition>> = HashMap::new();
+    for placement in prop_placements.placements() {
+        let handle = handles
+            .entry(placement.asset_path)
+            .or_insert_with(|| asset_server.load(placement.asset_path))
+            .clone();
         commands.spawn(PendingEntity {
             handle,
-            position,
-            layer,
+            position: placement.position,
+            layer: placement.layer,
         });
     }
 }
@@ -259,7 +222,7 @@ impl<S: States> Plugin for SettleTownLayerPlugin<S> {
             (
                 sync_world_coordinates,
                 setup_rendering_of_layers,
-                spawn_starter_entities,
+                spawn_world_props,
             ),
         );
         app.add_systems(
@@ -358,13 +321,15 @@ fn setup_rendering_of_layers(
 }
 
 /// Output of the background world generation task, containing the rendered layer stack,
-/// continuous heightmap, discrete elevation grid, biome assignments, and safe player spawn.
+/// continuous heightmap, discrete elevation grid, biome assignments, safe player spawn,
+/// and procedural static prop placements.
 pub struct GeneratedWorld {
     pub layer_stack: LayerStack,
     pub height_map: HeightMap,
     pub elevation_map: ElevationMap,
     pub biome_map: BiomeMap,
     pub player_spawn: PlayerSpawn,
+    pub prop_placements: WorldPropPlacements,
 }
 
 /// A resource that contains a task that will compute the necessary layers and elevation

@@ -29,13 +29,16 @@ impl From<SizePreset> for WorldSize {
     }
 }
 
+/// Command-line arguments for the terrain preview utility.
 #[derive(Parser, Debug)]
 #[command(
     name = "preview",
+    author,
+    version,
     about = "Render a PNG preview of generated terrain, hills, optional lakes/rivers, and spawn tile"
 )]
 struct Args {
-    /// World generation seed (defaults to WorldGenParams::default().seed).
+    /// World generation seed (uses the built-in default seed when omitted).
     #[arg(long)]
     seed: Option<u64>,
 

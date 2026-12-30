@@ -26,10 +26,11 @@ use settle_town::{
 
 struct MainThreadMarker;
 
+/// Command-line arguments for the SettleTown entity editor binary.
 #[derive(Parser, Debug)]
 #[command(
-    author = "Quadribasic Companies, LLC",
-    version = "0.1.0",
+    author,
+    version,
     about = "SettleTown Entity Editor",
     long_about = "An entity editor for SettleTown."
 )]
